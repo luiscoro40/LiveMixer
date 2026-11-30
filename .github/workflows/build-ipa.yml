@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3
+          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3 libc++-dev libc++abi-dev
 
       - name: Instalar Theos, Toolchain iOS y SDK 9.3
         run: |
@@ -66,9 +66,9 @@ jobs:
           set -e
           if [ $RC -ne 0 ]; then
             echo "=== ERRORES REALES ==="
-            grep -E "error:|undefined symbol|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 30
-            echo "=== ULTIMAS 20 LINEAS ==="
-            tail -n 20 /tmp/make_out.txt
+            grep -E "error:|undefined symbol|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 20
+            echo "=== ULTIMAS 45 LINEAS ==="
+            tail -n 45 /tmp/make_out.txt
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
