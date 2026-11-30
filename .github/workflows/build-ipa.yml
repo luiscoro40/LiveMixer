@@ -75,6 +75,15 @@ jobs:
             done < /tmp/reexports.txt
           } | tee -a /tmp/sdk_diag.txt
 
+      - name: Diagnostico de simbolos en el SDK
+        run: |
+          SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
+          for sym in _memset ___gxx_personality_sj0; do
+            echo "== $sym aparece en estos .tbd: =="
+            grep -rlw -- "$sym" "$SDK/usr/lib" --include='*.tbd' 2>/dev/null | head -n 5 || true
+            echo "(fin)"
+          done | tee -a /tmp/sdk_diag.txt
+
       - name: Instalar libtinfo5 (requerido por ld64)
         run: |
           mkdir -p "$HOME/compat" /tmp/tinfo
@@ -160,7 +169,7 @@ jobs:
             esac
           done
           if [ "$LINK" = "1" ]; then
-            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$LD64" -mlinker-version=400 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") -isysroot "$SDK" -Wl,-syslibroot,"$SDK" -L"$SDK/usr/lib" "${ARGS[@]}" -lc++
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$LD64" -mlinker-version=400 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") -isysroot "$SDK" -Wl,-syslibroot,"$SDK" -L"$SDK/usr/lib" "${ARGS[@]}" -lc++ -Wl,-U,_memset -Wl,-U,___gxx_personality_sj0
           else
             exec /usr/bin/clang -target armv7-apple-ios9.0 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           fi
