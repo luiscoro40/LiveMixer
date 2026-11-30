@@ -36,8 +36,8 @@ jobs:
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
           TC_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
+          echo "Toolchain URL: $TC_URL"
           if [ -n "$TC_URL" ]; then
-            echo "Descargando toolchain: $TC_URL"
             curl -L -s "$TC_URL" -o /tmp/tc_pkg
             mkdir -p /tmp/tc_dir
             if [[ "$TC_URL" == *.zip ]]; then
@@ -45,6 +45,7 @@ jobs:
             else
               tar -xf /tmp/tc_pkg -C /tmp/tc_dir
             fi
+            cp -R /tmp/tc_dir/* "$THEOS/toolchain/linux/iphone/" 2>/dev/null || true
             FOUND_LD=$(find /tmp/tc_dir -type f \( -name "*ld64*" -o -name "*ld" \) -executable 2>/dev/null | head -n 1 || true)
             if [ -n "$FOUND_LD" ]; then
               cp "$FOUND_LD" "$THEOS/toolchain/linux/iphone/bin/ld"
@@ -76,7 +77,7 @@ jobs:
                   esac
                 fi
                 ;;
-              -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*)
+              -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)
                 shift
                 ;;
               *)
@@ -85,7 +86,7 @@ jobs:
                 ;;
             esac
           done
-          exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld=lld -stdlib=libc++ -fno-modules -L"$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
+          exec /usr/bin/clang -target armv7-apple-ios9.0 -B"$HOME/theos/toolchain/linux/iphone/bin" -stdlib=libc++ -fno-modules -L"$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           EOF
           chmod +x "$W"
           ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
