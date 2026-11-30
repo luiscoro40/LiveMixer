@@ -106,27 +106,8 @@ jobs:
 
           if [ "$GOT_TINFO" -eq 0 ]; then
             echo "Generando libreria compatible libtinfo.so.5..."
-            cat > /tmp/tinfo/tinfo_stub.c <<'EOF'
-            int tgetent(char *bp, const char *name) { (void)bp; (void)name; return -1; }
-            int tgetflag(const char *id) { (void)id; return 0; }
-            int tgetnum(const char *id) { (void)id; return -1; }
-            char *tgetstr(const char *id, char **area) { (void)id; (void)area; return 0; }
-            char *tgoto(const char *cap, int col, int row) { (void)cap; (void)col; (void)row; return 0; }
-            int tputs(const char *str, int affcnt, int (*putc)(int)) { (void)str; (void)affcnt; (void)putc; return 0; }
-            int tigetflag(const char *capname) { (void)capname; return -1; }
-            int tigetnum(const char *capname) { (void)capname; return -1; }
-            char *tigetstr(const char *capname) { (void)capname; return 0; }
-            int setupterm(const char *term, int filedes, int *errret) { (void)term; (void)filedes; if (errret) *errret = -1; return -1; }
-            EOF
-            cat > /tmp/tinfo/tinfo.map <<'EOF'
-            NCURSES_TINFO_5.0.19991023 {
-              global:
-                tgetent; tgetflag; tgetnum; tgetstr; tgoto; tputs;
-                tigetflag; tigetnum; tigetstr; setupterm;
-              local:
-                *;
-            };
-            EOF
+            printf 'int tgetent(char *bp, const char *name) { (void)bp; (void)name; return -1; }\nint tgetflag(const char *id) { (void)id; return 0; }\nint tgetnum(const char *id) { (void)id; return -1; }\nchar *tgetstr(const char *id, char **area) { (void)id; (void)area; return 0; }\nchar *tgoto(const char *cap, int col, int row) { (void)cap; (void)col; (void)row; return 0; }\nint tputs(const char *str, int affcnt, int (*putc)(int)) { (void)str; (void)affcnt; (void)putc; return 0; }\nint tigetflag(const char *capname) { (void)capname; return -1; }\nint tigetnum(const char *capname) { (void)capname; return -1; }\nchar *tigetstr(const char *capname) { (void)capname; return 0; }\nint setupterm(const char *term, int filedes, int *errret) { (void)term; (void)filedes; if (errret) *errret = -1; return -1; }\n' > /tmp/tinfo/tinfo_stub.c
+            printf 'NCURSES_TINFO_5.0.19991023 {\n  global:\n    tgetent; tgetflag; tgetnum; tgetstr; tgoto; tputs;\n    tigetflag; tigetnum; tigetstr; setupterm;\n  local:\n    *;\n};\n' > /tmp/tinfo/tinfo.map
             clang -shared -fPIC -Wl,--version-script=/tmp/tinfo/tinfo.map /tmp/tinfo/tinfo_stub.c -o /tmp/tinfo/libtinfo.so.5.9
             ln -sf libtinfo.so.5.9 /tmp/tinfo/libtinfo.so.5
             cp -a /tmp/tinfo/libtinfo.so.5* "$HOME/compat/"
