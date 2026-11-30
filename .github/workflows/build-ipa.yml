@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtool automake autoconf uuid-dev
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtool automake autoconf uuid-dev cmake ninja-build
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -35,13 +35,17 @@ jobs:
           echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
-          ls "$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" | grep -i -E "libSystem|libc\+\+" | head -n 5 || true
 
-      - name: Compilar enlazador ld64 (cctools-port)
+      - name: Compilar libtapi y enlazador ld64 (cctools-port)
         run: |
+          git clone --depth 1 https://github.com/tpoechtrager/apple-libtapi.git /tmp/apple-libtapi
+          cd /tmp/apple-libtapi
+          INSTALLPREFIX=$HOME/cctools ./build.sh
+          ./install.sh
+
           git clone --depth 1 --branch 949.0.1-ld64-530 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port || git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
           cd /tmp/cctools-port/cctools
-          ./configure --prefix=$HOME/cctools --target=arm-apple-darwin11 CC=clang CXX=clang++
+          ./configure --prefix=$HOME/cctools --target=arm-apple-darwin11 --with-libtapi=$HOME/cctools CC=clang CXX=clang++
           make -j$(nproc)
           make install
           ls $HOME/cctools/bin
@@ -54,8 +58,6 @@ jobs:
             echo "-cxx-isystem $(dirname "$f")" >> "$HOME/libcxx_inc.txt"
           done
           sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
-          echo "Rutas libc++ encontradas:"
-          cat "$HOME/libcxx_inc.txt"
           mkdir -p "$THEOS/toolchain/linux/iphone/bin"
           W="$THEOS/toolchain/linux/iphone/bin/clang"
           cat > "$W" <<'EOF'
@@ -83,7 +85,7 @@ jobs:
             esac
           done
           if [ "$LINK" = "1" ]; then
-            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$HOME/cctools/bin/arm-apple-darwin11-ld" -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$HOME/cctools/bin/arm-apple-darwin11-ld" -stdlib=libc++ -fno-modules -L"$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           else
             exec /usr/bin/clang -target armv7-apple-ios9.0 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           fi
