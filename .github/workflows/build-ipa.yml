@@ -55,10 +55,16 @@ jobs:
           export THEOS=$HOME/theos
           export PATH="$THEOS/bin:$THEOS/toolchain/bin:$PATH"
           make clean || true
-          if ! make all V=1 FINALPACKAGE=1; then
-            echo "--- ÚLTIMAS LÍNEAS DEL LOG DE COMPILACIÓN ---"
-            find .theos -maxdepth 4 -ls 2>/dev/null || true
-            exit 1
+          set +e
+          make all V=1 FINALPACKAGE=1 > /tmp/make_build.log 2>&1
+          RC=$?
+          set -e
+          if [ $RC -ne 0 ]; then
+            echo "=== RESUMEN DE ERRORES (FINAL DEL LOG) ==="
+            grep -iE "error:|undefined|ld:|cannot find|no such file|not found|failed" /tmp/make_build.log | tail -n 35
+            echo "=== ÚLTIMAS 25 LÍNEAS ==="
+            tail -n 25 /tmp/make_build.log
+            exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
           APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1)
