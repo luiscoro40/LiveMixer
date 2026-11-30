@@ -34,17 +34,15 @@ jobs:
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
-          cat << 'EOF' > "$THEOS/toolchain/linux/iphone/bin/clang"
-#!/usr/bin/env bash
-ARGS=()
-for arg in "$@"; do
-  case "$arg" in
-    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*) ;;
-    *) ARGS+=("$arg") ;;
-  esac
-done
-exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules "${ARGS[@]}"
-EOF
+          printf '#!/usr/bin/env bash\n' > "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf 'ARGS=()\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf 'for arg in "$@"; do\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf '  case "$arg" in\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf '    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*) ;;\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf '    *) ARGS+=("$arg") ;;\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf '  esac\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf 'done\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf 'exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules "${ARGS[@]}"\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
           chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
           ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
           ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/ld"
