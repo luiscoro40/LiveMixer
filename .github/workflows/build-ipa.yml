@@ -58,6 +58,7 @@ jobs:
 
       - name: Compilar libtapi (lectura de stubs .tbd)
         run: |
+          export CMAKE_POLICY_VERSION_MINIMUM=3.5
           git clone https://github.com/tpoechtrager/apple-libtapi.git /tmp/apple-libtapi
           cd /tmp/apple-libtapi
           git checkout 1100.0.11
