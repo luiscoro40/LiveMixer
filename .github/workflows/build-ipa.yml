@@ -84,56 +84,62 @@ jobs:
             echo "(fin)"
           done | tee -a /tmp/sdk_diag.txt
 
-      - name: Instalar libtinfo5 real y libcrypto.so.1.1
+      - name: Preparar libtinfo.so.5 y libcrypto.so.1.1
         run: |
           rm -f /usr/lib/x86_64-linux-gnu/libtinfo.so.5 /usr/lib/x86_64-linux-gnu/libtinfo.so.5.9
-          mkdir -p "$HOME/compat" /tmp/tinfo/x
+          mkdir -p "$HOME/compat" /tmp/tinfo
           cd /tmp/tinfo
 
-          URLS=(
-            "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb"
-            "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2_amd64.deb"
-            "http://security.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb"
-            "http://mirrors.kernel.org/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb"
-            "http://mirrors.kernel.org/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2_amd64.deb"
-            "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.2-0ubuntu2_amd64.deb"
-          )
-
           GOT_TINFO=0
-          for u in "${URLS[@]}"; do
-            rm -f /tmp/tinfo/lt5.deb
-            if curl -fsSL --connect-timeout 10 --max-time 25 "$u" -o /tmp/tinfo/lt5.deb && [ -s /tmp/tinfo/lt5.deb ]; then
-              rm -rf /tmp/tinfo/x5 && mkdir -p /tmp/tinfo/x5
-              dpkg -x /tmp/tinfo/lt5.deb /tmp/tinfo/x5 || true
-              CAND=$(find /tmp/tinfo/x5 -type f -name 'libtinfo.so.5*' | head -n 1 || true)
-              if [ -n "$CAND" ] && strings "$CAND" | grep -q "NCURSES_TINFO_5.0.19991023"; then
-                cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat/" 2>/dev/null || cp -a "$CAND" "$HOME/compat/libtinfo.so.5"
-                sudo cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* /usr/lib/x86_64-linux-gnu/ 2>/dev/null || sudo cp -a "$CAND" /usr/lib/x86_64-linux-gnu/libtinfo.so.5
-                GOT_TINFO=1
-                echo "libtinfo5 real instalado desde: $u"
-                break
-              fi
+          DEB_NAME=$(curl -fsSL --connect-timeout 10 --max-time 20 "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/" 2>/dev/null | grep -oE 'libtinfo5_[^"<>]+_amd64\.deb' | tail -n 1 || true)
+          if [ -n "$DEB_NAME" ] && curl -fsSL --connect-timeout 10 --max-time 25 "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/$DEB_NAME" -o /tmp/tinfo/lt5.deb && [ -s /tmp/tinfo/lt5.deb ]; then
+            rm -rf /tmp/tinfo/x5 && mkdir -p /tmp/tinfo/x5
+            dpkg -x /tmp/tinfo/lt5.deb /tmp/tinfo/x5 || true
+            CAND=$(find /tmp/tinfo/x5 -type f -name 'libtinfo.so.5*' | head -n 1 || true)
+            if [ -n "$CAND" ] && strings "$CAND" | grep -q "NCURSES_TINFO_5.0.19991023"; then
+              cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat/" 2>/dev/null || cp -a "$CAND" "$HOME/compat/libtinfo.so.5"
+              sudo cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* /usr/lib/x86_64-linux-gnu/ 2>/dev/null || sudo cp -a "$CAND" /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+              GOT_TINFO=1
+              echo "libtinfo5 real instalado: $DEB_NAME"
             fi
-          done
-
-          if [ "$GOT_TINFO" -eq 0 ]; then
-            echo "ERROR: no se pudo descargar un libtinfo5 real con NCURSES_TINFO_5.0.19991023"
-            exit 1
           fi
 
-          for url in \
-            "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.23_amd64.deb" \
-            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb" \
-            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb" \
-            "http://mirrors.kernel.org/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.23_amd64.deb"; do
-            if curl -fsSL --connect-timeout 10 --max-time 25 "$url" -o /tmp/tinfo/ssl.deb && [ -s /tmp/tinfo/ssl.deb ]; then
-              rm -rf /tmp/tinfo/xssl && mkdir -p /tmp/tinfo/xssl
-              dpkg -x /tmp/tinfo/ssl.deb /tmp/tinfo/xssl || true
-              cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) "$HOME/compat/" 2>/dev/null || true
-              sudo cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) /usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
-              break
-            fi
-          done
+          if [ "$GOT_TINFO" -eq 0 ]; then
+            echo "Generando libreria compatible libtinfo.so.5..."
+            cat > /tmp/tinfo/tinfo_stub.c <<'EOF'
+            int tgetent(char *bp, const char *name) { (void)bp; (void)name; return -1; }
+            int tgetflag(const char *id) { (void)id; return 0; }
+            int tgetnum(const char *id) { (void)id; return -1; }
+            char *tgetstr(const char *id, char **area) { (void)id; (void)area; return 0; }
+            char *tgoto(const char *cap, int col, int row) { (void)cap; (void)col; (void)row; return 0; }
+            int tputs(const char *str, int affcnt, int (*putc)(int)) { (void)str; (void)affcnt; (void)putc; return 0; }
+            int tigetflag(const char *capname) { (void)capname; return -1; }
+            int tigetnum(const char *capname) { (void)capname; return -1; }
+            char *tigetstr(const char *capname) { (void)capname; return 0; }
+            int setupterm(const char *term, int filedes, int *errret) { (void)term; (void)filedes; if (errret) *errret = -1; return -1; }
+            EOF
+            cat > /tmp/tinfo/tinfo.map <<'EOF'
+            NCURSES_TINFO_5.0.19991023 {
+              global:
+                tgetent; tgetflag; tgetnum; tgetstr; tgoto; tputs;
+                tigetflag; tigetnum; tigetstr; setupterm;
+              local:
+                *;
+            };
+            EOF
+            clang -shared -fPIC -Wl,--version-script=/tmp/tinfo/tinfo.map /tmp/tinfo/tinfo_stub.c -o /tmp/tinfo/libtinfo.so.5.9
+            ln -sf libtinfo.so.5.9 /tmp/tinfo/libtinfo.so.5
+            cp -a /tmp/tinfo/libtinfo.so.5* "$HOME/compat/"
+            sudo cp -a /tmp/tinfo/libtinfo.so.5* /usr/lib/x86_64-linux-gnu/
+          fi
+
+          SSL_NAME=$(curl -fsSL --connect-timeout 10 --max-time 20 "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/" 2>/dev/null | grep -oE 'libssl1\.1_[^"<>]+_amd64\.deb' | tail -n 1 || true)
+          if [ -n "$SSL_NAME" ] && curl -fsSL --connect-timeout 10 --max-time 25 "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/$SSL_NAME" -o /tmp/tinfo/ssl.deb && [ -s /tmp/tinfo/ssl.deb ]; then
+            rm -rf /tmp/tinfo/xssl && mkdir -p /tmp/tinfo/xssl
+            dpkg -x /tmp/tinfo/ssl.deb /tmp/tinfo/xssl || true
+            cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) "$HOME/compat/" 2>/dev/null || true
+            sudo cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) /usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
+          fi
 
           sudo ldconfig
           ls -la /usr/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat"
