@@ -2,9 +2,6 @@ ARCHS = armv7
 TARGET = iphone:clang:9.3:9.3
 INSTALL_TARGET_PROCESSES = SpringBoard
 
-ADDITIONAL_CFLAGS = -fno-modules -Wno-deprecated-module-dot-map
-ADDITIONAL_CCFLAGS = -fno-modules -Wno-deprecated-module-dot-map
-
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = LiveMixer
