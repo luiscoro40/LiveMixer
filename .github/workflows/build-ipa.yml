@@ -13,12 +13,12 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Instalar dependencias de compilacion
+      - name: Instalar herramientas base
         run: |
           sudo apt-get update
           sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev
 
-      - name: Instalar Theos, SDK 9.3 y Toolchain Linux
+      - name: Instalar Theos, SDK 9.3 y unidor para iOS
         run: |
           export THEOS=$HOME/theos
           git clone --recursive https://github.com/theos/theos.git "$THEOS"
@@ -31,29 +31,35 @@ jobs:
             echo "ERROR: no se encontro un SDK 9.3."
             exit 1
           fi
-          echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
-          TC_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
-          echo "Toolchain URL: $TC_URL"
-          if [ -n "$TC_URL" ]; then
-            curl -L -s "$TC_URL" -o /tmp/tc_pkg
-            mkdir -p /tmp/tc_dir
-            if [[ "$TC_URL" == *.zip ]]; then
-              unzip -q /tmp/tc_pkg -d /tmp/tc_dir
-            else
-              tar -xf /tmp/tc_pkg -C /tmp/tc_dir
-            fi
-            cp -R /tmp/tc_dir/* "$THEOS/toolchain/linux/iphone/" 2>/dev/null || true
-            FOUND_LD=$(find /tmp/tc_dir -type f \( -name "*ld64*" -o -name "*ld" \) -executable 2>/dev/null | head -n 1 || true)
+          curl -L -s "https://github.com/theos/toolchain/releases/latest/download/linux-x86_64-arm-ios.tar.xz" -o /tmp/tc.tar.xz || true
+          if [ -s /tmp/tc.tar.xz ]; then
+            tar -xf /tmp/tc.tar.xz -C /tmp/tc_extracted 2>/dev/null || true
+            FOUND_LD=$(find /tmp/tc_extracted -type f \( -name "*ld*" -o -name "*ld64*" \) -executable 2>/dev/null | head -n 1 || true)
             if [ -n "$FOUND_LD" ]; then
               cp "$FOUND_LD" "$THEOS/toolchain/linux/iphone/bin/ld"
               chmod +x "$THEOS/toolchain/linux/iphone/bin/ld"
             fi
           fi
 
-      - name: Crear wrapper de clang para armv7
+          if [ ! -x "$THEOS/toolchain/linux/iphone/bin/ld" ]; then
+            cat > "$THEOS/toolchain/linux/iphone/bin/ld" <<'EOF'
+#!/usr/bin/env bash
+NEW_ARGS=()
+for a in "$@"; do
+  case "$a" in
+    -arch) ;;
+    *) NEW_ARGS+=("$a") ;;
+  esac
+done
+exec /usr/bin/ld64.lld -arch armv7 "${NEW_ARGS[@]}"
+EOF
+            chmod +x "$THEOS/toolchain/linux/iphone/bin/ld"
+          fi
+
+      - name: Configurar compilador para iPad 2 (armv7)
         run: |
           export THEOS=$HOME/theos
           : > "$HOME/libcxx_inc.txt"
@@ -64,34 +70,34 @@ jobs:
 
           W="$THEOS/toolchain/linux/iphone/bin/clang"
           cat > "$W" <<'EOF'
-          #!/usr/bin/env bash
-          ARGS=()
-          while [ $# -gt 0 ]; do
-            case "$1" in
-              -multiply_defined|-seg1addr)
-                shift
-                if [ $# -gt 0 ]; then
-                  case "$1" in
-                    -*) ;;
-                    *) shift ;;
-                  esac
-                fi
-                ;;
-              -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)
-                shift
-                ;;
-              *)
-                ARGS+=("$1")
-                shift
-                ;;
-            esac
-          done
-          exec /usr/bin/clang -target armv7-apple-ios9.0 -B"$HOME/theos/toolchain/linux/iphone/bin" -stdlib=libc++ -fno-modules -L"$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
-          EOF
+#!/usr/bin/env bash
+ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -multiply_defined|-seg1addr)
+      shift
+      if [ $# -gt 0 ]; then
+        case "$1" in
+          -*) ;;
+          *) shift ;;
+        esac
+      fi
+      ;;
+    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)
+      shift
+      ;;
+    *)
+      ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+exec /usr/bin/clang -target armv7-apple-ios9.0 -B"$HOME/theos/toolchain/linux/iphone/bin" -stdlib=libc++ -fno-modules -L"$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
+EOF
           chmod +x "$W"
           ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
 
-      - name: Compilar binario armv7 para iOS 9.3.5
+      - name: Compilar LiveMixer para iOS 9.3.5
         run: |
           export THEOS=$HOME/theos
           export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$PATH"
@@ -108,9 +114,8 @@ jobs:
           APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1)
           cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
           cp Info.plist Payload/LiveMixer.app/Info.plist
-          file Payload/LiveMixer.app/LiveMixer || true
 
-      - name: Subir log completo
+      - name: Subir registro si algo falla
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -121,7 +126,7 @@ jobs:
         run: |
           zip -r LiveMixer.ipa Payload/
 
-      - name: Subir artefacto LiveMixer-IPA
+      - name: Subir paquete LiveMixer-IPA
         uses: actions/upload-artifact@v4
         with:
           name: LiveMixer-IPA
