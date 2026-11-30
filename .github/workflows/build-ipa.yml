@@ -188,10 +188,8 @@ jobs:
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
-            echo "=== ERRORES ==="
-            grep -E "error:|Undefined symbols|ld: " /tmp/make_out.txt | grep -v "warning" | tail -n 15 || true
-            echo "=== SIMBOLOS NO ENCONTRADOS (sin repetir) ==="
-            grep -E '^  "' /tmp/make_out.txt | sort -u | head -n 30 || true
+            echo "=== ULTIMAS 40 LINEAS DEL LOG ==="
+            tail -n 40 /tmp/make_out.txt | cut -c1-180
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
