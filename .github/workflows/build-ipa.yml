@@ -84,7 +84,7 @@ jobs:
             echo "(fin)"
           done | tee -a /tmp/sdk_diag.txt
 
-      - name: Instalar libtinfo5 y libcrypto.so.1.1
+      - name: Instalar libtinfo5 y libcrypto.so.1.1 en el sistema
         run: |
           mkdir -p "$HOME/compat" /tmp/tinfo
           cd /tmp/tinfo
@@ -93,7 +93,7 @@ jobs:
           apt-get download libtinfo5 libssl1.1 || true
           if ! ls libtinfo5*.deb >/dev/null 2>&1; then
             for v in 6.3-2ubuntu0.1 6.3-2; do
-              curl -fL -O "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_${v}_amd64.deb" && break
+              curl -fsSL -O "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_${v}_amd64.deb" && break || true
             done
           fi
           if ! ls libssl1.1*.deb >/dev/null 2>&1; then
@@ -101,16 +101,27 @@ jobs:
               "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.23_amd64.deb" \
               "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb" \
               "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb"; do
-              curl -fL -O "$url" && break
+              curl -fsSL -O "$url" && break || true
             done
           fi
-          ls -la "$HOME/compat" /tmp/tinfo/*.deb 2>/dev/null || true
           for deb in /tmp/tinfo/*.deb; do
             [ -e "$deb" ] || continue
-            dpkg -x "$deb" /tmp/tinfo/x
+            dpkg -x "$deb" /tmp/tinfo/x || true
           done
-          cp -a $(find /tmp/tinfo/x -name 'libtinfo.so.5*' -o -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' 2>/dev/null) "$HOME/compat/" || true
-          ls -la "$HOME/compat"
+          FOUND_LIBS=$(find /tmp/tinfo/x -type f \( -name 'libtinfo.so.5*' -o -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null || true)
+          if [ -n "$FOUND_LIBS" ]; then
+            cp -a $FOUND_LIBS "$HOME/compat/"
+            sudo cp -a $FOUND_LIBS /usr/lib/x86_64-linux-gnu/
+          fi
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ]; then
+            TINFO6=$(find /lib /usr/lib -name 'libtinfo.so.6*' 2>/dev/null | head -n 1 || true)
+            if [ -n "$TINFO6" ]; then
+              sudo ln -sf "$TINFO6" /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+              sudo ln -sf "$TINFO6" /usr/lib/x86_64-linux-gnu/libtinfo.so.5.9
+            fi
+          fi
+          sudo ldconfig
+          ls -la /usr/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat" || true
 
       - name: Instalar toolchain precompilado (ld64 con soporte .tbd)
         run: |
