@@ -116,6 +116,9 @@ jobs:
             ldd "$l" 2>&1 | grep -E "not found|version" || echo "ok: $(basename "$l")"
           done
           "$LD64" -v 2>&1 | head -n 3 || true
+          echo "== cabeceras libc++ dentro del toolchain =="
+          find "$THEOS/toolchain/linux/iphone" -path "*c++/v1/atomic" | head -n 3 || true
+          echo "(fin de busqueda)"
 
       - name: Crear wrapper de clang para armv7
         run: |
@@ -157,7 +160,7 @@ jobs:
             esac
           done
           if [ "$LINK" = "1" ]; then
-            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$LD64" -mlinker-version=400 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") -isysroot "$SDK" -Wl,-syslibroot,"$SDK" -L"$SDK/usr/lib" "${ARGS[@]}"
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$LD64" -mlinker-version=400 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") -isysroot "$SDK" -Wl,-syslibroot,"$SDK" -L"$SDK/usr/lib" "${ARGS[@]}" -lc++
           else
             exec /usr/bin/clang -target armv7-apple-ios9.0 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           fi
@@ -178,8 +181,8 @@ jobs:
           if [ $RC -ne 0 ]; then
             echo "=== ERRORES ==="
             grep -E "error:|Undefined symbols|ld: " /tmp/make_out.txt | grep -v "warning" | tail -n 15 || true
-            echo "=== SIMBOLOS NO ENCONTRADOS ==="
-            grep -A 14 "Undefined symbols" /tmp/make_out.txt | head -n 40 || true
+            echo "=== SIMBOLOS NO ENCONTRADOS (sin repetir) ==="
+            grep -E '^  "' /tmp/make_out.txt | sort -u | head -n 30 || true
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
