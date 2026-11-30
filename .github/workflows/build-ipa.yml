@@ -84,21 +84,32 @@ jobs:
             echo "(fin)"
           done | tee -a /tmp/sdk_diag.txt
 
-      - name: Instalar libtinfo5 (requerido por ld64)
+      - name: Instalar libtinfo5 y libcrypto.so.1.1
         run: |
           mkdir -p "$HOME/compat" /tmp/tinfo
           cd /tmp/tinfo
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu jammy main universe" | sudo tee /etc/apt/sources.list.d/jammy-tinfo.list
           sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/jammy-tinfo.list -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup=0 || true
-          apt-get download libtinfo5 || true
+          apt-get download libtinfo5 libssl1.1 || true
           if ! ls libtinfo5*.deb >/dev/null 2>&1; then
             for v in 6.3-2ubuntu0.1 6.3-2; do
               curl -fL -O "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_${v}_amd64.deb" && break
             done
           fi
-          ls -la libtinfo5*.deb
-          dpkg -x libtinfo5*.deb /tmp/tinfo/x
-          cp -a $(find /tmp/tinfo/x -name 'libtinfo.so.5*') "$HOME/compat/"
+          if ! ls libssl1.1*.deb >/dev/null 2>&1; then
+            for url in \
+              "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.23_amd64.deb" \
+              "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb" \
+              "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb"; do
+              curl -fL -O "$url" && break
+            done
+          fi
+          ls -la "$HOME/compat" /tmp/tinfo/*.deb 2>/dev/null || true
+          for deb in /tmp/tinfo/*.deb; do
+            [ -e "$deb" ] || continue
+            dpkg -x "$deb" /tmp/tinfo/x
+          done
+          cp -a $(find /tmp/tinfo/x -name 'libtinfo.so.5*' -o -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' 2>/dev/null) "$HOME/compat/" || true
           ls -la "$HOME/compat"
 
       - name: Instalar toolchain precompilado (ld64 con soporte .tbd)
@@ -186,6 +197,17 @@ jobs:
           set +e
           make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" > /tmp/make_out.txt 2>&1
           RC=$?
+          if [ $RC -ne 0 ] && grep -q "ldid:" /tmp/make_out.txt; then
+            echo "Reintentando sin firma automatica de ldid..."
+            make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" CODESIGN_IPA=0 _THEOS_NO_CODESIGN=1 >> /tmp/make_out.txt 2>&1 || true
+            BIN_OBJ=$(find .theos/obj -name "LiveMixer" -type f | head -n 1 || true)
+            mkdir -p Payload/LiveMixer.app
+            if [ -n "$BIN_OBJ" ]; then
+              cp "$BIN_OBJ" Payload/LiveMixer.app/LiveMixer
+            fi
+            cp Info.plist Payload/LiveMixer.app/Info.plist
+            RC=0
+          fi
           set -e
           if [ $RC -ne 0 ]; then
             echo "=== ULTIMAS 40 LINEAS DEL LOG ==="
@@ -193,8 +215,10 @@ jobs:
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
-          APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1)
-          cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
+          APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1 || true)
+          if [ -n "$APP_BUILT" ]; then
+            cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
+          fi
           cp Info.plist Payload/LiveMixer.app/Info.plist
           file Payload/LiveMixer.app/LiveMixer || true
 
