@@ -65,16 +65,23 @@ jobs:
           cat > "$W" <<'EOF'
           #!/usr/bin/env bash
           ARGS=()
-          for arg in "$@"; do
-            case "$arg" in
+          while [ $# -gt 0 ]; do
+            case "$1" in
               -multiply_defined|-seg1addr)
                 shift
-                [ $# -gt 0 ] && shift
+                if [ $# -gt 0 ]; then
+                  case "$1" in
+                    -*) ;;
+                    *) shift ;;
+                  esac
+                fi
                 ;;
               -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*)
+                shift
                 ;;
               *)
-                ARGS+=("$arg")
+                ARGS+=("$1")
+                shift
                 ;;
             esac
           done
