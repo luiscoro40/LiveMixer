@@ -16,7 +16,7 @@ jobs:
       - name: Instalar herramientas y dependencias para ld64
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev build-essential cmake ninja-build libxml2-dev uuid-dev
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev build-essential cmake ninja-build libxml2-dev uuid-dev libblocksruntime-dev || sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev build-essential cmake ninja-build libxml2-dev uuid-dev
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -38,7 +38,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
           cd /tmp/cctools-port/cctools
-          ./configure --target=arm-apple-darwin11 --enable-ld64
+          ./configure --target=arm-apple-darwin11 --enable-ld64 || ./configure --target=arm-apple-darwin11 --enable-ld64 --disable-blocksruntime
           make -j"$(nproc)" -C ld64 || make -j"$(nproc)"
           LD64_BIN=$(find /tmp/cctools-port -type f -name "*ld*" -executable 2>/dev/null | grep -E "ld64|ld$" | head -n 1 || true)
           if [ -z "$LD64_BIN" ]; then
