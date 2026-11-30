@@ -2,7 +2,8 @@ name: Build iOS 9.3.5 (armv7) IPA
 
 on:
   push:
-    branches: [ "**" ]
+    branches:
+      - "**"
   workflow_dispatch:
 
 jobs:
@@ -12,7 +13,7 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Instalar dependencias de compilación
+      - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
           sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3
@@ -22,7 +23,7 @@ jobs:
           export THEOS=$HOME/theos
           git clone --recursive https://github.com/theos/theos.git "$THEOS"
 
-          mkdir -p "$THEOS/sdks"
+          mkdir -p "$THEOS/sdks" "$THEOS/toolchain/linux/iphone/bin"
           curl -L -s "https://github.com/theos/sdks/archive/refs/heads/master.zip" -o /tmp/sdks.zip
           unzip -q /tmp/sdks.zip -d /tmp/sdks_extracted
           SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*9.3*.sdk" | head -n 1)
@@ -33,7 +34,6 @@ jobs:
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
 
           TOOLCHAIN_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
-          echo "TOOLCHAIN_URL=$TOOLCHAIN_URL"
           if [ -n "$TOOLCHAIN_URL" ]; then
             curl -L -s "$TOOLCHAIN_URL" -o /tmp/toolchain_pkg
             mkdir -p /tmp/tc_extracted
@@ -44,24 +44,18 @@ jobs:
             fi
           fi
 
-          mkdir -p "$THEOS/toolchain/linux/iphone/bin"
           FOUND_CLANG=$(find /tmp/tc_extracted "$THEOS" -name "*clang*" -type f -executable 2>/dev/null | head -n 1 || true)
-
           if [ -n "$FOUND_CLANG" ]; then
-            echo "Encontrado clang en toolchain: $FOUND_CLANG"
             ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang"
             ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang++"
           else
-            echo "Creando wrapper clang para armv7 iOS"
             cat << 'EOF' > "$THEOS/toolchain/linux/iphone/bin/clang"
-#!/usr/bin/env bash
-exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld "$@"
-EOF
+          #!/usr/bin/env bash
+          exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld "$@"
+          EOF
             chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
             ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
           fi
-
-          ls -la "$THEOS/toolchain/linux/iphone/bin"
 
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
@@ -73,9 +67,9 @@ EOF
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
-            echo "================ ERRORES REALES ================"
+            echo "=== ERRORES REALES ==="
             grep -E "error:|undefined symbol|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 30
-            echo "================ ÚLTIMAS 20 LÍNEAS ================"
+            echo "=== ULTIMAS 20 LINEAS ==="
             tail -n 20 /tmp/make_out.txt
             exit $RC
           fi
