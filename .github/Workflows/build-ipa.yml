@@ -1,0 +1,37 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Descargar archivos del repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar estructura de la app (.app)
+        run: |
+          mkdir -p Payload/LiveMixer.app
+          cp Info.plist Payload/LiveMixer.app/Info.plist
+
+      - name: Compilar binario iOS
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=9.3 -fobjc-arc -O2 \
+            -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox \
+            main.m LiveAudioEngine.mm MixerViewController.m \
+            -o Payload/LiveMixer.app/LiveMixer
+
+      - name: Empaquetar archivo .ipa
+        run: |
+          zip -r LiveMixer.ipa Payload/
+
+      - name: Subir .ipa para descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveMixer-IPA
+          path: LiveMixer.ipa
