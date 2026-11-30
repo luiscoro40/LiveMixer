@@ -62,10 +62,19 @@ jobs:
             cat > "$W" <<'EOF'
           #!/usr/bin/env bash
           ARGS=()
-          for arg in "$@"; do
-            case "$arg" in
-              -multiply_defined*|-seg1addr*|-Wl,-seg1addr*) ;;
-              *) ARGS+=("$arg") ;;
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -multiply_defined|-seg1addr)
+                shift
+                [ $# -gt 0 ] && shift
+                ;;
+              -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*)
+                shift
+                ;;
+              *)
+                ARGS+=("$1")
+                shift
+                ;;
             esac
           done
           exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld=lld -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
