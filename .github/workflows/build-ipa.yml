@@ -8,10 +8,15 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: ubuntu-latest
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
+
+      - name: Instalar dependencias de compilacion
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtool automake autoconf uuid-dev
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -23,30 +28,89 @@ jobs:
           unzip -q /tmp/sdks.zip -d /tmp/sdks_extracted
           SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*9.3*.sdk" | head -n 1)
           if [ -z "$SDK_SRC" ]; then
-            echo "ERROR: no se encontro un SDK 9.3."
+            echo "ERROR: no se encontro un SDK 9.3. SDKs disponibles:"
+            find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*.sdk"
             exit 1
           fi
+          echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
+          find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
+          ls "$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" | grep -i -E "libSystem|libc\+\+" | head -n 5 || true
 
-      - name: Compilar LiveMixer para iOS 9.3.5
+      - name: Compilar enlazador ld64 (cctools-port)
+        run: |
+          git clone --depth 1 --branch 949.0.1-ld64-530 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port || git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
+          cd /tmp/cctools-port/cctools
+          ./configure --prefix=$HOME/cctools --target=arm-apple-darwin11 CC=clang CXX=clang++
+          make -j$(nproc)
+          make install
+          ls $HOME/cctools/bin
+
+      - name: Crear wrapper de clang para armv7
         run: |
           export THEOS=$HOME/theos
-          export PATH="$THEOS/bin:$PATH"
+          : > "$HOME/libcxx_inc.txt"
+          for f in $(find /usr/lib/llvm-* /usr/include -type f \( -path "*c++/v1/atomic" -o -name "__config_site" \) 2>/dev/null); do
+            echo "-cxx-isystem $(dirname "$f")" >> "$HOME/libcxx_inc.txt"
+          done
+          sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
+          echo "Rutas libc++ encontradas:"
+          cat "$HOME/libcxx_inc.txt"
+          mkdir -p "$THEOS/toolchain/linux/iphone/bin"
+          W="$THEOS/toolchain/linux/iphone/bin/clang"
+          cat > "$W" <<'EOF'
+          #!/usr/bin/env bash
+          ARGS=()
+          LINK=1
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -multiply_defined|-seg1addr)
+                shift
+                [ $# -gt 0 ] && shift
+                ;;
+              -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*)
+                shift
+                ;;
+              -c|-S|-E)
+                LINK=0
+                ARGS+=("$1")
+                shift
+                ;;
+              *)
+                ARGS+=("$1")
+                shift
+                ;;
+            esac
+          done
+          if [ "$LINK" = "1" ]; then
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$HOME/cctools/bin/arm-apple-darwin11-ld" -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
+          else
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
+          fi
+          EOF
+          chmod +x "$W"
+          ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
+
+      - name: Compilar binario armv7 para iOS 9.3.5
+        run: |
+          export THEOS=$HOME/theos
+          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$HOME/cctools/bin:$PATH"
           make clean || true
           set +e
           make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" > /tmp/make_out.txt 2>&1
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
-            tail -n 35 /tmp/make_out.txt
+            grep -E "error:|undefined symbol|ld64\.lld:|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 20 || tail -n 25 /tmp/make_out.txt
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
           APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1)
           cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
           cp Info.plist Payload/LiveMixer.app/Info.plist
+          file Payload/LiveMixer.app/LiveMixer || true
 
-      - name: Subir registro si algo falla
+      - name: Subir log completo
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -57,7 +121,7 @@ jobs:
         run: |
           zip -r LiveMixer.ipa Payload/
 
-      - name: Subir paquete LiveMixer-IPA
+      - name: Subir artefacto LiveMixer-IPA
         uses: actions/upload-artifact@v4
         with:
           name: LiveMixer-IPA
