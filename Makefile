@@ -8,8 +8,8 @@ APPLICATION_NAME = LiveMixer
 
 LiveMixer_FILES = main.m LiveAudioEngine.mm MixerViewController.m
 LiveMixer_FRAMEWORKS = UIKit Foundation AVFoundation AudioToolbox QuartzCore CoreGraphics
-LiveMixer_CFLAGS = -fobjc-arc -O2
-LiveMixer_CCFLAGS = -fobjc-arc -O2
+LiveMixer_CFLAGS = -fobjc-arc -O2 -fno-modules -Wno-deprecated-module-dot-map
+LiveMixer_CCFLAGS = -fobjc-arc -O2 -fno-modules -Wno-deprecated-module-dot-map
 LiveMixer_LDFLAGS = -lc++ -lm
 
 include $(THEOS_MAKE_PATH)/application.mk
