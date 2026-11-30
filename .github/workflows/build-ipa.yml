@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3
+          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3 libc++-dev libc++abi-dev
 
       - name: Instalar Theos, Toolchain iOS y SDK 9.3
         run: |
@@ -34,6 +34,17 @@ jobs:
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
+          ATOMIC_DIR=$(dirname "$(find /usr/include /usr/lib -name "atomic" -type f 2>/dev/null | head -n 1 || true)")
+          EXTRA_INC=""
+          if [ -n "$ATOMIC_DIR" ]; then
+            EXTRA_INC="-isystem $ATOMIC_DIR"
+          fi
+          for d in /usr/include/c++/v1 /usr/lib/llvm-*/include/c++/v1; do
+            if [ -d "$d" ]; then
+              EXTRA_INC="$EXTRA_INC -isystem $d"
+            fi
+          done
+
           printf '#!/usr/bin/env bash\n' > "$THEOS/toolchain/linux/iphone/bin/clang"
           printf 'ARGS=()\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
           printf 'for arg in "$@"; do\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
@@ -42,7 +53,7 @@ jobs:
           printf '    *) ARGS+=("$arg") ;;\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
           printf '  esac\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
           printf 'done\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
-          printf 'exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules "${ARGS[@]}"\n' >> "$THEOS/toolchain/linux/iphone/bin/clang"
+          printf 'exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -stdlib=libc++ -fno-modules %s "${ARGS[@]}"\n' "$EXTRA_INC" >> "$THEOS/toolchain/linux/iphone/bin/clang"
           chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
           ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
           ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/ld"
