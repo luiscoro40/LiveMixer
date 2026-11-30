@@ -1,4 +1,4 @@
-name: Build iOS IPA
+name: Build iOS 9.3.5 (armv7) IPA
 
 on:
   push:
@@ -7,31 +7,47 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
-      - name: Descargar archivos del repositorio
+      - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Preparar estructura de la app (.app)
+      - name: Instalar dependencias de compilación
         run: |
+          sudo apt-get update
+          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev
+
+      - name: Instalar Theos e iPhoneOS 9.3 SDK
+        run: |
+          export THEOS=$HOME/theos
+          git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/sdks"
+          curl -L -s "https://github.com/theos/sdks/archive/refs/heads/master.zip" -o /tmp/sdks.zip
+          unzip -q /tmp/sdks.zip -d /tmp/sdks_extracted
+          SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*9.3*.sdk" | head -n 1)
+          if [ -z "$SDK_SRC" ]; then
+            SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*.sdk" | sort | head -n 1)
+          fi
+          echo "Usando SDK: $SDK_SRC"
+          cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
+
+      - name: Compilar binario armv7 para iOS 9.3.5
+        run: |
+          export THEOS=$HOME/theos
+          export PATH="$THEOS/bin:$PATH"
+          make clean || true
+          make package FINALPACKAGE=1
           mkdir -p Payload/LiveMixer.app
+          APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1)
+          cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
           cp Info.plist Payload/LiveMixer.app/Info.plist
+          lipo -info Payload/LiveMixer.app/LiveMixer || file Payload/LiveMixer.app/LiveMixer
 
-      - name: Compilar binario iOS
-        run: |
-          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
-          clang -arch arm64 -isysroot "$SDK_PATH" \
-            -miphoneos-version-min=12.0 -fobjc-arc -O2 \
-            -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework QuartzCore -framework CoreGraphics \
-            -lc++ \
-            main.m LiveAudioEngine.mm MixerViewController.m \
-            -o Payload/LiveMixer.app/LiveMixer
-
-      - name: Empaquetar archivo .ipa
+      - name: Empaquetar LiveMixer.ipa
         run: |
           zip -r LiveMixer.ipa Payload/
 
-      - name: Subir .ipa para descarga
+      - name: Subir artefacto LiveMixer-IPA
         uses: actions/upload-artifact@v4
         with:
           name: LiveMixer-IPA
