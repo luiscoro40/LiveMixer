@@ -58,10 +58,7 @@ jobs:
             if [ -f /usr/include/c++/13/atomic ] && [ -d /usr/include/c++/13/x86_64-linux-gnu ]; then
               CXX_INC_FLAGS="$CXX_INC_FLAGS -isystem /usr/include/c++/13/x86_64-linux-gnu"
             fi
-            cat << EOF > "$THEOS/toolchain/linux/iphone/bin/clang"
-#!/usr/bin/env bash
-exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -stdlib=libc++ -fno-modules -Wno-deprecated-module-dot-map $CXX_INC_FLAGS "\$@"
-EOF
+            printf '#!/usr/bin/env bash\nexec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -stdlib=libc++ -fno-modules -Wno-deprecated-module-dot-map %s "$@"\n' "$CXX_INC_FLAGS" > "$THEOS/toolchain/linux/iphone/bin/clang"
             chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
             ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
           fi
