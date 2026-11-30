@@ -215,8 +215,9 @@ static OSStatus RenderCallback(void *inRefCon,
 
     AudioBufferList inList;
     inList.mNumberBuffers = 2;
-    inList.mBuffers[0] = {1, frames * sizeof(float), inL};
-    inList.mBuffers[1] = {1, frames * sizeof(float), inR};
+    inList.mBuffers[0] = {1, static_cast<UInt32>(frames * sizeof(float)), inL};
+    inList.mBuffers[1] = {1, static_cast<UInt32>(frames * sizeof(float)), inR};
+
 
     OSStatus status = AudioUnitRender(_rioUnit, flags, ts, 1, frames, &inList);
     if (status != noErr) {
