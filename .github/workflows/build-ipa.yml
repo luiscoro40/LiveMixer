@@ -16,7 +16,7 @@ jobs:
       - name: Instalar herramientas y dependencias para ld64
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev build-essential cmake ninja-build libxml2-dev uuid-dev libdispatch-dev
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev build-essential cmake ninja-build libxml2-dev uuid-dev
 
       - name: Instalar Theos y SDK 9.3
         run: |
