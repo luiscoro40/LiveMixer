@@ -22,7 +22,7 @@ jobs:
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
           clang -arch arm64 -isysroot "$SDK_PATH" \
             -miphoneos-version-min=12.0 -fobjc-arc -O2 \
-            -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework QuartzCore \
+            -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework QuartzCore -framework CoreGraphics \
             -lc++ \
             main.m LiveAudioEngine.mm MixerViewController.m \
             -o Payload/LiveMixer.app/LiveMixer
