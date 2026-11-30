@@ -15,26 +15,44 @@ jobs:
       - name: Instalar dependencias de compilación
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev
+          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3
 
-      - name: Instalar Theos e iPhoneOS 9.3 SDK
+      - name: Instalar Theos, Toolchain iOS y SDK 9.3
         run: |
           export THEOS=$HOME/theos
           git clone --recursive https://github.com/theos/theos.git "$THEOS"
-          mkdir -p "$THEOS/sdks"
+
+          mkdir -p "$THEOS/toolchains" "$THEOS/sdks"
           curl -L -s "https://github.com/theos/sdks/archive/refs/heads/master.zip" -o /tmp/sdks.zip
           unzip -q /tmp/sdks.zip -d /tmp/sdks_extracted
           SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*9.3*.sdk" | head -n 1)
           if [ -z "$SDK_SRC" ]; then
             SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*.sdk" | sort | head -n 1)
           fi
-          echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
+
+          # Instalar toolchain de iOS para Linux (theos/toolchain o releases compatibles)
+          TOOLCHAIN_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
+          if [ -n "$TOOLCHAIN_URL" ]; then
+            echo "Descargando toolchain: $TOOLCHAIN_URL"
+            curl -L -s "$TOOLCHAIN_URL" -o /tmp/toolchain_pkg
+            mkdir -p /tmp/tc_extracted
+            if [[ "$TOOLCHAIN_URL" == *.zip ]]; then
+              unzip -q /tmp/toolchain_pkg -d /tmp/tc_extracted
+            else
+              tar -xf /tmp/toolchain_pkg -C /tmp/tc_extracted
+            fi
+            TC_DIR=$(find /tmp/tc_extracted -maxdepth 3 -name "bin" -type d | head -n 1 | xargs dirname)
+            if [ -n "$TC_DIR" ]; then
+              ln -sfn "$TC_DIR" "$THEOS/toolchain"
+            fi
+          fi
+          ls -la "$THEOS/toolchain/bin" 2>/dev/null || echo "Revisar toolchain"
 
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
           export THEOS=$HOME/theos
-          export PATH="$THEOS/bin:$PATH"
+          export PATH="$THEOS/bin:$THEOS/toolchain/bin:$PATH"
           make clean || true
           make package FINALPACKAGE=1
           mkdir -p Payload/LiveMixer.app
