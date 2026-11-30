@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtool automake autoconf uuid-dev
+          sudo apt-get install -y git clang lld make cmake perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtool automake autoconf uuid-dev zlib1g-dev
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -40,12 +40,14 @@ jobs:
         run: |
           export THEOS=$HOME/theos
           SDKLIB="$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib"
-          for f in "$SDKLIB"/lib*.A.dylib; do
-            [ -e "$f" ] || continue
-            base=$(basename "$f" .A.dylib)
-            if [ ! -e "$SDKLIB/$base.dylib" ]; then
-              ln -s "$(basename "$f")" "$SDKLIB/$base.dylib"
-            fi
+          for ext in dylib tbd; do
+            for f in "$SDKLIB"/lib*.A.$ext; do
+              [ -e "$f" ] || continue
+              base=$(basename "$f" .A.$ext)
+              if [ ! -e "$SDKLIB/$base.$ext" ]; then
+                ln -s "$(basename "$f")" "$SDKLIB/$base.$ext"
+              fi
+            done
           done
           {
             echo "== Contenido de usr/lib del SDK (objc, System, c++) =="
@@ -54,11 +56,20 @@ jobs:
             ls "$SDKLIB" | wc -l
           } | tee /tmp/sdk_diag.txt
 
+      - name: Compilar libtapi (lectura de stubs .tbd)
+        run: |
+          git clone https://github.com/tpoechtrager/apple-libtapi.git /tmp/apple-libtapi
+          cd /tmp/apple-libtapi
+          git checkout 1100.0.11
+          INSTALLPREFIX=$HOME/cctools ./build.sh
+          ./install.sh
+          ls $HOME/cctools/lib | head -n 10
+
       - name: Compilar enlazador ld64 (cctools-port)
         run: |
           git clone --depth 1 --branch 949.0.1-ld64-530 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port || git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
           cd /tmp/cctools-port/cctools
-          ./configure --prefix=$HOME/cctools --target=arm-apple-darwin11 CC=clang CXX=clang++
+          ./configure --prefix=$HOME/cctools --target=arm-apple-darwin11 --with-libtapi=$HOME/cctools CC=clang CXX=clang++
           make -j$(nproc)
           make install
           ls $HOME/cctools/bin
@@ -78,6 +89,7 @@ jobs:
           cat > "$W" <<'EOF'
           #!/usr/bin/env bash
           SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
+          export LD_LIBRARY_PATH="$HOME/cctools/lib:$LD_LIBRARY_PATH"
           ARGS=()
           LINK=1
           while [ $# -gt 0 ]; do
@@ -112,6 +124,7 @@ jobs:
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
           export THEOS=$HOME/theos
+          export LD_LIBRARY_PATH="$HOME/cctools/lib:$LD_LIBRARY_PATH"
           export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$HOME/cctools/bin:$PATH"
           make clean || true
           set +e
@@ -120,6 +133,8 @@ jobs:
           set -e
           if [ $RC -ne 0 ]; then
             grep -E "error:|undefined symbol|ld64\.lld:|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 20 || tail -n 25 /tmp/make_out.txt
+            echo "=== DIAGNOSTICO SDK ==="
+            cat /tmp/sdk_diag.txt
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
