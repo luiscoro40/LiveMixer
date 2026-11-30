@@ -56,14 +56,14 @@ jobs:
           export PATH="$THEOS/bin:$THEOS/toolchain/bin:$PATH"
           make clean || true
           set +e
-          make all V=1 FINALPACKAGE=1 > /tmp/make_build.log 2>&1
+          make all V=1 FINALPACKAGE=1 > /tmp/make_out.txt 2>&1
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
-            echo "=== RESUMEN DE ERRORES (FINAL DEL LOG) ==="
-            grep -iE "error:|undefined|ld:|cannot find|no such file|not found|failed" /tmp/make_build.log | tail -n 35
-            echo "=== ÚLTIMAS 25 LÍNEAS ==="
-            tail -n 25 /tmp/make_build.log
+            echo "================ ERRORES REALES ================"
+            grep -E "error:|undefined symbol|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 30
+            echo "================ ÚLTIMAS 20 LÍNEAS ================"
+            tail -n 20 /tmp/make_out.txt
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
