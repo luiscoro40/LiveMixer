@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtinfo6
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -56,6 +56,23 @@ jobs:
             ls "$SDKLIB" | wc -l
           } | tee /tmp/sdk_diag.txt
 
+      - name: Instalar libtinfo5 (requerido por ld64)
+        run: |
+          mkdir -p "$HOME/compat" /tmp/tinfo
+          cd /tmp/tinfo
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu jammy main universe" | sudo tee /etc/apt/sources.list.d/jammy-tinfo.list
+          sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/jammy-tinfo.list -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup=0 || true
+          apt-get download libtinfo5 || true
+          if ! ls libtinfo5*.deb >/dev/null 2>&1; then
+            for v in 6.3-2ubuntu0.1 6.3-2; do
+              curl -fL -O "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_${v}_amd64.deb" && break
+            done
+          fi
+          ls -la libtinfo5*.deb
+          dpkg -x libtinfo5*.deb /tmp/tinfo/x
+          cp -a $(find /tmp/tinfo/x -name 'libtinfo.so.5*') "$HOME/compat/"
+          ls -la "$HOME/compat"
+
       - name: Instalar toolchain precompilado (ld64 con soporte .tbd)
         run: |
           export THEOS=$HOME/theos
@@ -74,11 +91,11 @@ jobs:
           fi
           echo "$LD64" > "$HOME/ld64_path.txt"
           echo "ld64 en: $LD64"
-          mkdir -p "$HOME/compat"
-          ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 "$HOME/compat/libtinfo.so.5"
           export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
-          echo "== librerias que faltan para ld64 (si hay) =="
-          ldd "$LD64" | grep "not found" || echo "ninguna"
+          echo "== verificacion de librerias de ld64 =="
+          for l in "$THEOS/toolchain/linux/iphone/lib/libLTO.so.10svn" "$THEOS/toolchain/linux/iphone/lib/libtapi.so.10svn" "$LD64"; do
+            ldd "$l" 2>&1 | grep -E "not found|version" || echo "ok: $(basename "$l")"
+          done
           "$LD64" -v 2>&1 | head -n 3 || true
 
       - name: Crear wrapper de clang para armv7
