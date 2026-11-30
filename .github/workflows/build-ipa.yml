@@ -36,6 +36,7 @@ jobs:
 
           curl -L -s "https://github.com/theos/toolchain/releases/latest/download/linux-x86_64-arm-ios.tar.xz" -o /tmp/tc.tar.xz || true
           if [ -s /tmp/tc.tar.xz ]; then
+            mkdir -p /tmp/tc_extracted
             tar -xf /tmp/tc.tar.xz -C /tmp/tc_extracted 2>/dev/null || true
             FOUND_LD=$(find /tmp/tc_extracted -type f \( -name "*ld*" -o -name "*ld64*" \) -executable 2>/dev/null | head -n 1 || true)
             if [ -n "$FOUND_LD" ]; then
@@ -45,17 +46,7 @@ jobs:
           fi
 
           if [ ! -x "$THEOS/toolchain/linux/iphone/bin/ld" ]; then
-            cat > "$THEOS/toolchain/linux/iphone/bin/ld" <<'EOF'
-#!/usr/bin/env bash
-NEW_ARGS=()
-for a in "$@"; do
-  case "$a" in
-    -arch) ;;
-    *) NEW_ARGS+=("$a") ;;
-  esac
-done
-exec /usr/bin/ld64.lld -arch armv7 "${NEW_ARGS[@]}"
-EOF
+            printf '#!/usr/bin/env bash\nNEW_ARGS=()\nfor a in "$@"; do\n  case "$a" in\n    -arch) ;;\n    *) NEW_ARGS+=("$a") ;;\n  esac\ndone\nexec /usr/bin/ld64.lld -arch armv7 "${NEW_ARGS[@]}"\n' > "$THEOS/toolchain/linux/iphone/bin/ld"
             chmod +x "$THEOS/toolchain/linux/iphone/bin/ld"
           fi
 
@@ -69,31 +60,7 @@ EOF
           sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
 
           W="$THEOS/toolchain/linux/iphone/bin/clang"
-          cat > "$W" <<'EOF'
-#!/usr/bin/env bash
-ARGS=()
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -multiply_defined|-seg1addr)
-      shift
-      if [ $# -gt 0 ]; then
-        case "$1" in
-          -*) ;;
-          *) shift ;;
-        esac
-      fi
-      ;;
-    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)
-      shift
-      ;;
-    *)
-      ARGS+=("$1")
-      shift
-      ;;
-  esac
-done
-exec /usr/bin/clang -target armv7-apple-ios9.0 -B"$HOME/theos/toolchain/linux/iphone/bin" -stdlib=libc++ -fno-modules -L"$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
-EOF
+          printf '#!/usr/bin/env bash\nARGS=()\nwhile [ $# -gt 0 ]; do\n  case "$1" in\n    -multiply_defined|-seg1addr)\n      shift\n      if [ $# -gt 0 ]; then\n        case "$1" in\n          -*) ;;\n          *) shift ;;\n        esac\n      fi\n      ;;\n    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)\n      shift\n      ;;\n    *)\n      ARGS+=("$1")\n      shift\n      ;;\n  esac\ndone\nexec /usr/bin/clang -target armv7-apple-ios9.0 -B"%s/toolchain/linux/iphone/bin" -stdlib=libc++ -fno-modules -L"%s/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "%s/libcxx_inc.txt") "${ARGS[@]}"\n' "$THEOS" "$THEOS" "$HOME" > "$W"
           chmod +x "$W"
           ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
 
