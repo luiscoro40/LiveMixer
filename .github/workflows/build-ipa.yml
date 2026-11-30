@@ -35,7 +35,24 @@ jobs:
           echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
-          ls "$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" | grep -i -E "libSystem|libc\+\+" | head -n 5 || true
+
+      - name: Revisar y reparar librerias del SDK
+        run: |
+          export THEOS=$HOME/theos
+          SDKLIB="$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib"
+          for f in "$SDKLIB"/lib*.A.dylib; do
+            [ -e "$f" ] || continue
+            base=$(basename "$f" .A.dylib)
+            if [ ! -e "$SDKLIB/$base.dylib" ]; then
+              ln -s "$(basename "$f")" "$SDKLIB/$base.dylib"
+            fi
+          done
+          {
+            echo "== Contenido de usr/lib del SDK (objc, System, c++) =="
+            ls -la "$SDKLIB" | grep -i -E "objc|libSystem|libc\+\+" || echo "(no se encontro nada)"
+            echo "== Total de archivos en usr/lib =="
+            ls "$SDKLIB" | wc -l
+          } | tee /tmp/sdk_diag.txt
 
       - name: Compilar enlazador ld64 (cctools-port)
         run: |
@@ -60,6 +77,7 @@ jobs:
           W="$THEOS/toolchain/linux/iphone/bin/clang"
           cat > "$W" <<'EOF'
           #!/usr/bin/env bash
+          SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
           ARGS=()
           LINK=1
           while [ $# -gt 0 ]; do
@@ -83,7 +101,7 @@ jobs:
             esac
           done
           if [ "$LINK" = "1" ]; then
-            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$HOME/cctools/bin/arm-apple-darwin11-ld" -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$HOME/cctools/bin/arm-apple-darwin11-ld" -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") -isysroot "$SDK" -Wl,-syslibroot,"$SDK" -L"$SDK/usr/lib" "${ARGS[@]}"
           else
             exec /usr/bin/clang -target armv7-apple-ios9.0 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           fi
@@ -115,7 +133,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: make-log
-          path: /tmp/make_out.txt
+          path: |
+            /tmp/make_out.txt
+            /tmp/sdk_diag.txt
 
       - name: Empaquetar LiveMixer.ipa
         run: |
