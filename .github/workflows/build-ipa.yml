@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtool automake autoconf uuid-dev
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -35,33 +35,33 @@ jobs:
           echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
-          ls "$THEOS/sdks/iPhoneOS9.3.sdk/usr/include/c++/v1" | head -n 3 || echo "AVISO: el SDK no trae libc++ (c++/v1)"
+          ls "$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib" | grep -i -E "libSystem|libc\+\+" | head -n 5 || true
 
-      - name: Instalar toolchain iOS (oficial de Theos, con respaldo)
+      - name: Compilar enlazador ld64 (cctools-port)
+        run: |
+          git clone --depth 1 --branch 949.0.1-ld64-530 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port || git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
+          cd /tmp/cctools-port/cctools
+          ./configure --prefix=$HOME/cctools --target=arm-apple-darwin11 CC=clang CXX=clang++
+          make -j$(nproc)
+          make install
+          ls $HOME/cctools/bin
+
+      - name: Crear wrapper de clang para armv7
         run: |
           export THEOS=$HOME/theos
-          mkdir -p "$THEOS/toolchain"
-          OFFICIAL=0
-          if curl -fL -s "https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain.tar.xz" -o /tmp/iOSToolchain.tar.xz; then
-            tar -xf /tmp/iOSToolchain.tar.xz -C "$THEOS/toolchain" && OFFICIAL=1
-          fi
-          if [ "$OFFICIAL" = "1" ] && [ -x "$THEOS/toolchain/linux/iphone/bin/clang" ]; then
-            echo "Toolchain oficial instalado."
-            "$THEOS/toolchain/linux/iphone/bin/clang" --version || true
-          else
-            echo "Toolchain oficial no disponible; usando clang del sistema con wrapper."
-            : > "$HOME/libcxx_inc.txt"
-            for f in $(find /usr/lib/llvm-* /usr/include -type f \( -path "*c++/v1/atomic" -o -name "__config_site" \) 2>/dev/null); do
-              echo "-cxx-isystem $(dirname "$f")" >> "$HOME/libcxx_inc.txt"
-            done
-            sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
-            echo "Rutas libc++ encontradas:"
-            cat "$HOME/libcxx_inc.txt"
-            mkdir -p "$THEOS/toolchain/linux/iphone/bin"
-            W="$THEOS/toolchain/linux/iphone/bin/clang"
-            cat > "$W" <<'EOF'
+          : > "$HOME/libcxx_inc.txt"
+          for f in $(find /usr/lib/llvm-* /usr/include -type f \( -path "*c++/v1/atomic" -o -name "__config_site" \) 2>/dev/null); do
+            echo "-cxx-isystem $(dirname "$f")" >> "$HOME/libcxx_inc.txt"
+          done
+          sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
+          echo "Rutas libc++ encontradas:"
+          cat "$HOME/libcxx_inc.txt"
+          mkdir -p "$THEOS/toolchain/linux/iphone/bin"
+          W="$THEOS/toolchain/linux/iphone/bin/clang"
+          cat > "$W" <<'EOF'
           #!/usr/bin/env bash
           ARGS=()
+          LINK=1
           while [ $# -gt 0 ]; do
             case "$1" in
               -multiply_defined|-seg1addr)
@@ -71,22 +71,30 @@ jobs:
               -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*)
                 shift
                 ;;
+              -c|-S|-E)
+                LINK=0
+                ARGS+=("$1")
+                shift
+                ;;
               *)
                 ARGS+=("$1")
                 shift
                 ;;
             esac
           done
-          exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld=lld -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
-          EOF
-            chmod +x "$W"
-            ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
+          if [ "$LINK" = "1" ]; then
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$HOME/cctools/bin/arm-apple-darwin11-ld" -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
+          else
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           fi
+          EOF
+          chmod +x "$W"
+          ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
 
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
           export THEOS=$HOME/theos
-          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$PATH"
+          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$HOME/cctools/bin:$PATH"
           make clean || true
           set +e
           make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" > /tmp/make_out.txt 2>&1
