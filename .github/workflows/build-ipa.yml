@@ -32,6 +32,7 @@ jobs:
           fi
           echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
+          find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
           TOOLCHAIN_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
           if [ -n "$TOOLCHAIN_URL" ]; then
@@ -49,10 +50,7 @@ jobs:
             ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang"
             ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang++"
           else
-            cat << 'EOF' > "$THEOS/toolchain/linux/iphone/bin/clang"
-#!/usr/bin/env bash
-exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules -Wno-deprecated-module-dot-map "$@"
-EOF
+            printf '#!/usr/bin/env bash\nexec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules "$@"\n' > "$THEOS/toolchain/linux/iphone/bin/clang"
             chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
             ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
           fi
