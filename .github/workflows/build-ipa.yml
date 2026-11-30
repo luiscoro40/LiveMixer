@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -50,6 +50,13 @@ jobs:
             "$THEOS/toolchain/linux/iphone/bin/clang" --version || true
           else
             echo "Toolchain oficial no disponible; usando clang del sistema con wrapper."
+            : > "$HOME/libcxx_inc.txt"
+            for f in $(find /usr/lib/llvm-* /usr/include -type f \( -path "*c++/v1/atomic" -o -name "__config_site" \) 2>/dev/null); do
+              echo "-cxx-isystem $(dirname "$f")" >> "$HOME/libcxx_inc.txt"
+            done
+            sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
+            echo "Rutas libc++ encontradas:"
+            cat "$HOME/libcxx_inc.txt"
             mkdir -p "$THEOS/toolchain/linux/iphone/bin"
             W="$THEOS/toolchain/linux/iphone/bin/clang"
             cat > "$W" <<'EOF'
@@ -61,7 +68,7 @@ jobs:
               *) ARGS+=("$arg") ;;
             esac
           done
-          exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld=lld -stdlib=libc++ -fno-modules "${ARGS[@]}"
+          exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld=lld -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           EOF
             chmod +x "$W"
             ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
