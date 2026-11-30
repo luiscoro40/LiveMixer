@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3 libc++-dev libc++abi-dev
+          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3
 
       - name: Instalar Theos, Toolchain iOS y SDK 9.3
         run: |
@@ -34,26 +34,26 @@ jobs:
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
-          TOOLCHAIN_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
-          if [ -n "$TOOLCHAIN_URL" ]; then
-            curl -L -s "$TOOLCHAIN_URL" -o /tmp/toolchain_pkg
-            mkdir -p /tmp/tc_extracted
-            if [[ "$TOOLCHAIN_URL" == *.zip ]]; then
-              unzip -q /tmp/toolchain_pkg -d /tmp/tc_extracted
-            else
-              tar -xf /tmp/toolchain_pkg -C /tmp/tc_extracted
-            fi
-          fi
-
-          FOUND_CLANG=$(find /tmp/tc_extracted "$THEOS" -name "*clang*" -type f -executable 2>/dev/null | head -n 1 || true)
-          if [ -n "$FOUND_CLANG" ]; then
-            ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang"
-            ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang++"
-          else
-            printf '#!/usr/bin/env bash\nexec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules "$@"\n' > "$THEOS/toolchain/linux/iphone/bin/clang"
-            chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
-            ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
-          fi
+          cat << 'EOF' > "$THEOS/toolchain/linux/iphone/bin/clang"
+#!/usr/bin/env bash
+ARGS=()
+IS_LINK=0
+for arg in "$@"; do
+  case "$arg" in
+    -o) IS_LINK=1; ARGS+=("$arg") ;;
+    -arch|-miphoneos-version-min=*|-multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-rpath,*|-rpath) ;;
+    *) ARGS+=("$arg") ;;
+  esac
+done
+if [ "$IS_LINK" -eq 1 ]; then
+  exec /usr/bin/clang -target armv7-unknown-linux-gnueabihf -fuse-ld=lld "${ARGS[@]}" -lobjc -lc++ -lm
+else
+  exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fno-modules "${ARGS[@]}"
+fi
+EOF
+          chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
+          ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
+          ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/ld"
 
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
@@ -66,9 +66,9 @@ jobs:
           set -e
           if [ $RC -ne 0 ]; then
             echo "=== ERRORES REALES ==="
-            grep -E "error:|undefined symbol|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 20
-            echo "=== ULTIMAS 45 LINEAS ==="
-            tail -n 45 /tmp/make_out.txt
+            grep -E "error:|undefined symbol|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 25
+            echo "=== ULTIMAS 30 LINEAS ==="
+            tail -n 30 /tmp/make_out.txt
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
