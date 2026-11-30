@@ -56,6 +56,30 @@ jobs:
             ls "$SDKLIB" | wc -l
           } | tee /tmp/sdk_diag.txt
 
+      - name: Reparar librerias re-exportadas de libSystem
+        run: |
+          SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
+          mkdir -p "$SDK/usr/lib/system"
+          grep -o '/usr/lib/system/[A-Za-z0-9_.+-]*\.dylib' "$SDK/usr/lib/libSystem.B.tbd" | sort -u > /tmp/reexports.txt || true
+          {
+            echo "== Re-exports de libSystem.B.tbd: $(wc -l < /tmp/reexports.txt) =="
+            echo "== Archivos en usr/lib/system antes: $(ls "$SDK/usr/lib/system" | wc -l) =="
+            while read -r p; do
+              [ -n "$p" ] || continue
+              base="${p%.dylib}"
+              if [ -e "$SDK$p" ]; then
+                echo "ok dylib: $p"
+              elif [ -e "$SDK$base.tbd" ]; then
+                ln -sf "$(basename "$base").tbd" "$SDK$p"
+                echo "tbd existe, enlace .dylib creado: $p"
+              else
+                printf '%s\n' '---' 'archs: [ armv7, armv7s, arm64 ]' 'platform: ios' "install-name: $p" 'current-version: 1' 'compatibility-version: 1' 'exports:' '  - archs: [ armv7, armv7s, arm64 ]' '    symbols: [ __stub_dummy_symbol ]' '...' > "$SDK$base.tbd"
+                ln -sf "$(basename "$base").tbd" "$SDK$p"
+                echo "FALTABA, stub creado: $p"
+              fi
+            done < /tmp/reexports.txt
+          } | tee -a /tmp/sdk_diag.txt
+
       - name: Instalar libtinfo5 (requerido por ld64)
         run: |
           mkdir -p "$HOME/compat" /tmp/tinfo
