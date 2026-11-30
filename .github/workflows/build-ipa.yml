@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make cmake perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtool automake autoconf uuid-dev zlib1g-dev
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev libtinfo6
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -56,24 +56,30 @@ jobs:
             ls "$SDKLIB" | wc -l
           } | tee /tmp/sdk_diag.txt
 
-      - name: Compilar libtapi (lectura de stubs .tbd)
+      - name: Instalar toolchain precompilado (ld64 con soporte .tbd)
         run: |
-          export CMAKE_POLICY_VERSION_MINIMUM=3.5
-          git clone https://github.com/tpoechtrager/apple-libtapi.git /tmp/apple-libtapi
-          cd /tmp/apple-libtapi
-          git checkout 1100.0.11
-          INSTALLPREFIX=$HOME/cctools ./build.sh
-          ./install.sh
-          ls $HOME/cctools/lib | head -n 10
-
-      - name: Compilar enlazador ld64 (cctools-port)
-        run: |
-          git clone --depth 1 --branch 949.0.1-ld64-530 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port || git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
-          cd /tmp/cctools-port/cctools
-          ./configure --prefix=$HOME/cctools --target=arm-apple-darwin11 --with-libtapi=$HOME/cctools CC=clang CXX=clang++
-          make -j$(nproc)
-          make install
-          ls $HOME/cctools/bin
+          export THEOS=$HOME/theos
+          curl -fL --retry 3 -o /tmp/ios-toolchain.tar.lzma "https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
+          TMP=$(mktemp -d)
+          tar --lzma -xf /tmp/ios-toolchain.tar.lzma -C "$TMP"
+          TCDIR=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          mkdir -p "$THEOS/toolchain/linux/iphone"
+          cp -a "$TCDIR"/. "$THEOS/toolchain/linux/iphone/"
+          echo "== bin del toolchain =="
+          ls "$THEOS/toolchain/linux/iphone/bin"
+          LD64=$(find "$THEOS/toolchain/linux/iphone" \( -name ld64 -o -name ld64.ld64 \) \( -type f -o -type l \) | head -n 1)
+          if [ -z "$LD64" ]; then
+            echo "ERROR: no se encontro ld64 en el toolchain"
+            exit 1
+          fi
+          echo "$LD64" > "$HOME/ld64_path.txt"
+          echo "ld64 en: $LD64"
+          mkdir -p "$HOME/compat"
+          ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 "$HOME/compat/libtinfo.so.5"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          echo "== librerias que faltan para ld64 (si hay) =="
+          ldd "$LD64" | grep "not found" || echo "ninguna"
+          "$LD64" -v 2>&1 | head -n 3 || true
 
       - name: Crear wrapper de clang para armv7
         run: |
@@ -85,12 +91,13 @@ jobs:
           sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
           echo "Rutas libc++ encontradas:"
           cat "$HOME/libcxx_inc.txt"
-          mkdir -p "$THEOS/toolchain/linux/iphone/bin"
           W="$THEOS/toolchain/linux/iphone/bin/clang"
+          rm -f "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
           cat > "$W" <<'EOF'
           #!/usr/bin/env bash
           SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
-          export LD_LIBRARY_PATH="$HOME/cctools/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$HOME/theos/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          LD64="$(cat "$HOME/ld64_path.txt")"
           ARGS=()
           LINK=1
           while [ $# -gt 0 ]; do
@@ -114,7 +121,7 @@ jobs:
             esac
           done
           if [ "$LINK" = "1" ]; then
-            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$HOME/cctools/bin/arm-apple-darwin11-ld" -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") -isysroot "$SDK" -Wl,-syslibroot,"$SDK" -L"$SDK/usr/lib" "${ARGS[@]}"
+            exec /usr/bin/clang -target armv7-apple-ios9.0 -fuse-ld="$LD64" -mlinker-version=400 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") -isysroot "$SDK" -Wl,-syslibroot,"$SDK" -L"$SDK/usr/lib" "${ARGS[@]}"
           else
             exec /usr/bin/clang -target armv7-apple-ios9.0 -stdlib=libc++ -fno-modules $(cat "$HOME/libcxx_inc.txt") "${ARGS[@]}"
           fi
@@ -125,15 +132,15 @@ jobs:
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
           export THEOS=$HOME/theos
-          export LD_LIBRARY_PATH="$HOME/cctools/lib:$LD_LIBRARY_PATH"
-          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$HOME/cctools/bin:$PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$PATH"
           make clean || true
           set +e
           make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" > /tmp/make_out.txt 2>&1
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
-            grep -E "error:|undefined symbol|ld64\.lld:|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 20 || tail -n 25 /tmp/make_out.txt
+            grep -E "error:|undefined symbol|Undefined symbols|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 20 || tail -n 25 /tmp/make_out.txt
             echo "=== DIAGNOSTICO SDK ==="
             cat /tmp/sdk_diag.txt
             exit $RC
