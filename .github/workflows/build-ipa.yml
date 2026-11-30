@@ -20,20 +20,8 @@ jobs:
       - name: Compilar binario iOS
         run: |
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
-          ARCH="arm64"
-          MIN_OS="12.0"
-
-          if clang -arch armv7 -isysroot "$SDK_PATH" -miphoneos-version-min=9.3 -fobjc-arc \
-               -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox \
-               -lc++ -x objective-c++ -c LiveAudioEngine.mm -o /tmp/test_armv7.o 2>/dev/null; then
-            rm -f /tmp/test_armv7.o
-            ARCH="armv7"
-            MIN_OS="9.3"
-          fi
-
-          echo "Compilando para arquitectura: $ARCH (min iOS $MIN_OS)"
-          clang -arch "$ARCH" -isysroot "$SDK_PATH" \
-            -miphoneos-version-min="$MIN_OS" -fobjc-arc -O2 \
+          clang -arch arm64 -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=12.0 -fobjc-arc -O2 \
             -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox \
             -lc++ \
             main.m LiveAudioEngine.mm MixerViewController.m \
