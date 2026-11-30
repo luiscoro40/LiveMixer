@@ -34,12 +34,8 @@ jobs:
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
-          ATOMIC_DIR=$(dirname "$(find /usr/include /usr/lib -name "atomic" -type f 2>/dev/null | head -n 1 || true)")
           EXTRA_INC=""
-          if [ -n "$ATOMIC_DIR" ]; then
-            EXTRA_INC="-isystem $ATOMIC_DIR"
-          fi
-          for d in /usr/include/c++/v1 /usr/lib/llvm-*/include/c++/v1; do
+          for d in /usr/include/c++/13 /usr/include/x86_64-linux-gnu/c++/13 /usr/include/c++/13/x86_64-linux-gnu /usr/lib/llvm-*/include/c++/v1 /usr/include/c++/v1; do
             if [ -d "$d" ]; then
               EXTRA_INC="$EXTRA_INC -isystem $d"
             fi
