@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev binutils
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -84,44 +84,59 @@ jobs:
             echo "(fin)"
           done | tee -a /tmp/sdk_diag.txt
 
-      - name: Instalar libtinfo5 y libcrypto.so.1.1 en el sistema
+      - name: Instalar libtinfo5 real y libcrypto.so.1.1
         run: |
-          mkdir -p "$HOME/compat" /tmp/tinfo
+          rm -f /usr/lib/x86_64-linux-gnu/libtinfo.so.5 /usr/lib/x86_64-linux-gnu/libtinfo.so.5.9
+          mkdir -p "$HOME/compat" /tmp/tinfo/x
           cd /tmp/tinfo
-          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu jammy main universe" | sudo tee /etc/apt/sources.list.d/jammy-tinfo.list
-          sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/jammy-tinfo.list -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup=0 || true
-          apt-get download libtinfo5 libssl1.1 || true
-          if ! ls libtinfo5*.deb >/dev/null 2>&1; then
-            for v in 6.3-2ubuntu0.1 6.3-2; do
-              curl -fsSL -O "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_${v}_amd64.deb" && break || true
-            done
-          fi
-          if ! ls libssl1.1*.deb >/dev/null 2>&1; then
-            for url in \
-              "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.23_amd64.deb" \
-              "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb" \
-              "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb"; do
-              curl -fsSL -O "$url" && break || true
-            done
-          fi
-          for deb in /tmp/tinfo/*.deb; do
-            [ -e "$deb" ] || continue
-            dpkg -x "$deb" /tmp/tinfo/x || true
-          done
-          FOUND_LIBS=$(find /tmp/tinfo/x -type f \( -name 'libtinfo.so.5*' -o -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null || true)
-          if [ -n "$FOUND_LIBS" ]; then
-            cp -a $FOUND_LIBS "$HOME/compat/"
-            sudo cp -a $FOUND_LIBS /usr/lib/x86_64-linux-gnu/
-          fi
-          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ]; then
-            TINFO6=$(find /lib /usr/lib -name 'libtinfo.so.6*' 2>/dev/null | head -n 1 || true)
-            if [ -n "$TINFO6" ]; then
-              sudo ln -sf "$TINFO6" /usr/lib/x86_64-linux-gnu/libtinfo.so.5
-              sudo ln -sf "$TINFO6" /usr/lib/x86_64-linux-gnu/libtinfo.so.5.9
+
+          URLS=(
+            "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb"
+            "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2_amd64.deb"
+            "http://security.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb"
+            "http://mirrors.kernel.org/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb"
+            "http://mirrors.kernel.org/ubuntu/pool/main/n/ncurses/libtinfo5_6.3-2_amd64.deb"
+            "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo5_6.2-0ubuntu2_amd64.deb"
+          )
+
+          GOT_TINFO=0
+          for u in "${URLS[@]}"; do
+            rm -f /tmp/tinfo/lt5.deb
+            if curl -fsSL --connect-timeout 10 --max-time 25 "$u" -o /tmp/tinfo/lt5.deb && [ -s /tmp/tinfo/lt5.deb ]; then
+              rm -rf /tmp/tinfo/x5 && mkdir -p /tmp/tinfo/x5
+              dpkg -x /tmp/tinfo/lt5.deb /tmp/tinfo/x5 || true
+              CAND=$(find /tmp/tinfo/x5 -type f -name 'libtinfo.so.5*' | head -n 1 || true)
+              if [ -n "$CAND" ] && strings "$CAND" | grep -q "NCURSES_TINFO_5.0.19991023"; then
+                cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat/" 2>/dev/null || cp -a "$CAND" "$HOME/compat/libtinfo.so.5"
+                sudo cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* /usr/lib/x86_64-linux-gnu/ 2>/dev/null || sudo cp -a "$CAND" /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+                GOT_TINFO=1
+                echo "libtinfo5 real instalado desde: $u"
+                break
+              fi
             fi
+          done
+
+          if [ "$GOT_TINFO" -eq 0 ]; then
+            echo "ERROR: no se pudo descargar un libtinfo5 real con NCURSES_TINFO_5.0.19991023"
+            exit 1
           fi
+
+          for url in \
+            "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.23_amd64.deb" \
+            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb" \
+            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1l-1ubuntu1.6_amd64.deb" \
+            "http://mirrors.kernel.org/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.23_amd64.deb"; do
+            if curl -fsSL --connect-timeout 10 --max-time 25 "$url" -o /tmp/tinfo/ssl.deb && [ -s /tmp/tinfo/ssl.deb ]; then
+              rm -rf /tmp/tinfo/xssl && mkdir -p /tmp/tinfo/xssl
+              dpkg -x /tmp/tinfo/ssl.deb /tmp/tinfo/xssl || true
+              cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) "$HOME/compat/" 2>/dev/null || true
+              sudo cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) /usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
+              break
+            fi
+          done
+
           sudo ldconfig
-          ls -la /usr/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat" || true
+          ls -la /usr/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat"
 
       - name: Instalar toolchain precompilado (ld64 con soporte .tbd)
         run: |
