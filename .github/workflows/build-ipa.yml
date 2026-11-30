@@ -37,19 +37,13 @@ jobs:
           cat << 'EOF' > "$THEOS/toolchain/linux/iphone/bin/clang"
 #!/usr/bin/env bash
 ARGS=()
-IS_LINK=0
 for arg in "$@"; do
   case "$arg" in
-    -o) IS_LINK=1; ARGS+=("$arg") ;;
-    -arch|-miphoneos-version-min=*|-multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-rpath,*|-rpath) ;;
+    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*) ;;
     *) ARGS+=("$arg") ;;
   esac
 done
-if [ "$IS_LINK" -eq 1 ]; then
-  exec /usr/bin/clang -target armv7-unknown-linux-gnueabihf -fuse-ld=lld "${ARGS[@]}" -lobjc -lc++ -lm
-else
-  exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fno-modules "${ARGS[@]}"
-fi
+exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules "${ARGS[@]}"
 EOF
           chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
           ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
@@ -65,17 +59,14 @@ EOF
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
-            echo "=== ERRORES REALES ==="
-            grep -E "error:|undefined symbol|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 25
-            echo "=== ULTIMAS 30 LINEAS ==="
-            tail -n 30 /tmp/make_out.txt
+            grep -E "error:|undefined symbol|ld64\.lld:|ld\.lld:|ld:|cannot find|no such file|No such file|not found" /tmp/make_out.txt | tail -n 20 || tail -n 25 /tmp/make_out.txt
             exit $RC
           fi
           mkdir -p Payload/LiveMixer.app
           APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1)
           cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
           cp Info.plist Payload/LiveMixer.app/Info.plist
-          lipo -info Payload/LiveMixer.app/LiveMixer || file Payload/LiveMixer.app/LiveMixer
+          file Payload/LiveMixer.app/LiveMixer || true
 
       - name: Empaquetar LiveMixer.ipa
         run: |
