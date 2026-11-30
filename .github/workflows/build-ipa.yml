@@ -22,7 +22,7 @@ jobs:
           export THEOS=$HOME/theos
           git clone --recursive https://github.com/theos/theos.git "$THEOS"
 
-          mkdir -p "$THEOS/toolchains" "$THEOS/sdks"
+          mkdir -p "$THEOS/sdks"
           curl -L -s "https://github.com/theos/sdks/archive/refs/heads/master.zip" -o /tmp/sdks.zip
           unzip -q /tmp/sdks.zip -d /tmp/sdks_extracted
           SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*9.3*.sdk" | head -n 1)
@@ -42,18 +42,31 @@ jobs:
             else
               tar -xf /tmp/toolchain_pkg -C /tmp/tc_extracted
             fi
-            TC_BIN_DIR=$(find /tmp/tc_extracted -maxdepth 4 -name "bin" -type d | head -n 1)
-            if [ -n "$TC_BIN_DIR" ]; then
-              TC_DIR=$(dirname "$TC_BIN_DIR")
-              ln -sfn "$TC_DIR" "$THEOS/toolchain"
-              ls -la "$THEOS/toolchain/bin"
-            fi
           fi
+
+          mkdir -p "$THEOS/toolchain/linux/iphone/bin"
+          FOUND_CLANG=$(find /tmp/tc_extracted "$THEOS" -name "*clang*" -type f -executable 2>/dev/null | head -n 1 || true)
+
+          if [ -n "$FOUND_CLANG" ]; then
+            echo "Encontrado clang en toolchain: $FOUND_CLANG"
+            ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang"
+            ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang++"
+          else
+            echo "Creando wrapper clang para armv7 iOS"
+            cat << 'EOF' > "$THEOS/toolchain/linux/iphone/bin/clang"
+#!/usr/bin/env bash
+exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld "$@"
+EOF
+            chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
+            ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
+          fi
+
+          ls -la "$THEOS/toolchain/linux/iphone/bin"
 
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
           export THEOS=$HOME/theos
-          export PATH="$THEOS/bin:$THEOS/toolchain/bin:$PATH"
+          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$PATH"
           make clean || true
           set +e
           make all V=1 FINALPACKAGE=1 > /tmp/make_out.txt 2>&1
