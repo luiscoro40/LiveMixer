@@ -50,9 +50,9 @@ jobs:
             ln -sfn "$FOUND_CLANG" "$THEOS/toolchain/linux/iphone/bin/clang++"
           else
             cat << 'EOF' > "$THEOS/toolchain/linux/iphone/bin/clang"
-          #!/usr/bin/env bash
-          exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld "$@"
-          EOF
+#!/usr/bin/env bash
+exec /usr/bin/clang -target armv7-apple-darwin15.6.0 -fuse-ld=lld -fno-modules -Wno-deprecated-module-dot-map "$@"
+EOF
             chmod +x "$THEOS/toolchain/linux/iphone/bin/clang"
             ln -sfn "$THEOS/toolchain/linux/iphone/bin/clang" "$THEOS/toolchain/linux/iphone/bin/clang++"
           fi
