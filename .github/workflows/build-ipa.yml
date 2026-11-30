@@ -15,7 +15,7 @@ jobs:
       - name: Instalar dependencias de compilación
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3 ldid || sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3
+          sudo apt-get install -y git clang lld make perl zip curl ca-certificates libssl-dev libplist-dev xz-utils python3
 
       - name: Instalar Theos, Toolchain iOS y SDK 9.3
         run: |
@@ -33,8 +33,8 @@ jobs:
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
 
           TOOLCHAIN_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
+          echo "TOOLCHAIN_URL=$TOOLCHAIN_URL"
           if [ -n "$TOOLCHAIN_URL" ]; then
-            echo "Descargando toolchain: $TOOLCHAIN_URL"
             curl -L -s "$TOOLCHAIN_URL" -o /tmp/toolchain_pkg
             mkdir -p /tmp/tc_extracted
             if [[ "$TOOLCHAIN_URL" == *.zip ]]; then
@@ -42,19 +42,24 @@ jobs:
             else
               tar -xf /tmp/toolchain_pkg -C /tmp/tc_extracted
             fi
-            TC_DIR=$(find /tmp/tc_extracted -maxdepth 3 -name "bin" -type d | head -n 1 | xargs dirname)
-            if [ -n "$TC_DIR" ]; then
+            TC_BIN_DIR=$(find /tmp/tc_extracted -maxdepth 4 -name "bin" -type d | head -n 1)
+            if [ -n "$TC_BIN_DIR" ]; then
+              TC_DIR=$(dirname "$TC_BIN_DIR")
               ln -sfn "$TC_DIR" "$THEOS/toolchain"
+              ls -la "$THEOS/toolchain/bin"
             fi
           fi
-          ls -la "$THEOS/toolchain/bin" 2>/dev/null || echo "Sin binarios en toolchain"
 
       - name: Compilar binario armv7 para iOS 9.3.5
         run: |
           export THEOS=$HOME/theos
           export PATH="$THEOS/bin:$THEOS/toolchain/bin:$PATH"
           make clean || true
-          make all V=1 FINALPACKAGE=1
+          if ! make all V=1 FINALPACKAGE=1; then
+            echo "--- ÚLTIMAS LÍNEAS DEL LOG DE COMPILACIÓN ---"
+            find .theos -maxdepth 4 -ls 2>/dev/null || true
+            exit 1
+          fi
           mkdir -p Payload/LiveMixer.app
           APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1)
           cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
