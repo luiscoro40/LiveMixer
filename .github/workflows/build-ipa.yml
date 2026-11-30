@@ -13,12 +13,12 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Instalar herramientas y dependencias para ld64
+      - name: Instalar herramientas base
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev build-essential cmake ninja-build libxml2-dev uuid-dev libblocksruntime-dev libdispatch-dev || sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev build-essential cmake ninja-build libxml2-dev uuid-dev
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev
 
-      - name: Instalar Theos y SDK 9.3
+      - name: Instalar Theos, SDK 9.3 y toolchain de Theos
         run: |
           export THEOS=$HOME/theos
           git clone --recursive https://github.com/theos/theos.git "$THEOS"
@@ -34,21 +34,24 @@ jobs:
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
-      - name: Compilar ld64 desde cctools-port
-        run: |
-          git clone --depth=1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
-          cd /tmp/cctools-port/cctools
-          ./configure --target=arm-apple-darwin11 --enable-ld64 || ./configure --target=arm-apple-darwin11 --enable-ld64 --disable-libdispatch || ./configure --target=arm-apple-darwin11 --enable-ld64 --disable-blocksruntime --disable-libdispatch
-          make -j"$(nproc)" -C ld64 || make -j"$(nproc)"
-          LD64_BIN=$(find /tmp/cctools-port -type f -name "*ld*" -executable 2>/dev/null | grep -E "ld64|ld$" | head -n 1 || true)
-          if [ -z "$LD64_BIN" ]; then
-            echo "ERROR: no se pudo generar el binario ld64 de cctools-port."
-            exit 1
+          TC_URL=$(curl -s "https://api.github.com/repos/theos/toolchain/releases" | grep -o '"browser_download_url": *"[^"]*linux[^"]*\.\(tar\.xz\|tar\.gz\|tgz\|zip\)"' | head -n 1 | cut -d'"' -f4)
+          if [ -n "$TC_URL" ]; then
+            curl -L -s "$TC_URL" -o /tmp/tc_pkg
+            mkdir -p /tmp/tc_dir
+            if [[ "$TC_URL" == *.zip ]]; then
+              unzip -q /tmp/tc_pkg -d /tmp/tc_dir
+            else
+              tar -xf /tmp/tc_pkg -C /tmp/tc_dir 2>/dev/null || true
+            fi
+            cp -R /tmp/tc_dir/* "$THEOS/toolchain/linux/iphone/" 2>/dev/null || true
+            FOUND_LD=$(find /tmp/tc_dir -type f \( -name "*ld64*" -o -name "*ld" \) -executable 2>/dev/null | head -n 1 || true)
+            if [ -n "$FOUND_LD" ]; then
+              cp "$FOUND_LD" "$THEOS/toolchain/linux/iphone/bin/ld"
+              chmod +x "$THEOS/toolchain/linux/iphone/bin/ld"
+            fi
           fi
-          cp "$LD64_BIN" "$HOME/theos/toolchain/linux/iphone/bin/apple-ld64"
-          chmod +x "$HOME/theos/toolchain/linux/iphone/bin/apple-ld64"
 
-      - name: Configurar compilador y wrapper de enlace
+      - name: Configurar compilador para iPad 2 (armv7)
         run: |
           export THEOS=$HOME/theos
           : > "$HOME/libcxx_inc.txt"
@@ -57,12 +60,8 @@ jobs:
           done
           sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
 
-          LD_WRAP="$THEOS/toolchain/linux/iphone/bin/ld"
-          printf '#!/usr/bin/env bash\nCLEAN_ARGS=()\nSKIP_NEXT=0\nfor a in "$@"; do\n  if [ "$SKIP_NEXT" -eq 1 ]; then\n    SKIP_NEXT=0\n    continue\n  fi\n  case "$a" in\n    -multiply_defined|-seg1addr)\n      SKIP_NEXT=1\n      ;;\n    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)\n      ;;\n    *)\n      CLEAN_ARGS+=("$a")\n      ;;\n  esac\ndone\nexec "%s/toolchain/linux/iphone/bin/apple-ld64" "${CLEAN_ARGS[@]}"\n' "$THEOS" > "$LD_WRAP"
-          chmod +x "$LD_WRAP"
-
           W="$THEOS/toolchain/linux/iphone/bin/clang"
-          printf '#!/usr/bin/env bash\nARGS=()\nwhile [ $# -gt 0 ]; do\n  case "$1" in\n    -multiply_defined|-seg1addr)\n      shift\n      if [ $# -gt 0 ]; then\n        case "$1" in\n          -*) ;;\n          *) shift ;;\n        esac\n      fi\n      ;;\n    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)\n      shift\n      ;;\n    *)\n      ARGS+=("$1")\n      shift\n      ;;\n  esac\ndone\nexec /usr/bin/clang -target armv7-apple-ios9.0 -B"%s/toolchain/linux/iphone/bin" -stdlib=libc++ -fno-modules -L"%s/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "%s/libcxx_inc.txt") "${ARGS[@]}"\n' "$THEOS" "$THEOS" "$THEOS" "$HOME" > "$W"
+          printf '#!/usr/bin/env bash\nARGS=()\nwhile [ $# -gt 0 ]; do\n  case "$1" in\n    -multiply_defined|-seg1addr)\n      shift\n      if [ $# -gt 0 ]; then\n        case "$1" in\n          -*) ;;\n          *) shift ;;\n        esac\n      fi\n      ;;\n    -multiply_defined*|-seg1addr*|-Wl,-seg1addr*|-Wl,-multiply_defined*|-fuse-ld=*)\n      shift\n      ;;\n    *)\n      ARGS+=("$1")\n      shift\n      ;;\n  esac\ndone\nexec /usr/bin/clang -target armv7-apple-ios9.0 -B"%s/toolchain/linux/iphone/bin" -stdlib=libc++ -fno-modules -L"%s/sdks/iPhoneOS9.3.sdk/usr/lib" $(cat "%s/libcxx_inc.txt") "${ARGS[@]}"\n' "$THEOS" "$THEOS" "$HOME" > "$W"
           chmod +x "$W"
           ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
 
