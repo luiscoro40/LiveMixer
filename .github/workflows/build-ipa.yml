@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias de compilacion
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev binutils
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev binutils pkg-config
 
       - name: Instalar Theos y SDK 9.3
         run: |
@@ -249,6 +249,57 @@ jobs:
           path: |
             /tmp/make_out.txt
             /tmp/sdk_diag.txt
+
+      - name: Normalizar Info.plist
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          p = "Payload/LiveMixer.app/Info.plist"
+          with open(p, "rb") as f:
+              d = plistlib.load(f)
+          d["CFBundleExecutable"] = "LiveMixer"
+          d["UIRequiredDeviceCapabilities"] = ["armv7"]
+          defaults = [
+              ("CFBundleIdentifier", "com.luiscoro.livemixer"),
+              ("CFBundleName", "LiveMixer"),
+              ("CFBundleDisplayName", "LiveMixer"),
+              ("CFBundleVersion", "1"),
+              ("CFBundleShortVersionString", "1.0"),
+              ("CFBundlePackageType", "APPL"),
+              ("CFBundleInfoDictionaryVersion", "6.0"),
+              ("LSRequiresIPhoneOS", True),
+              ("MinimumOSVersion", "9.0"),
+              ("CFBundleSupportedPlatforms", ["iPhoneOS"]),
+              ("UIDeviceFamily", [1, 2]),
+          ]
+          for k, v in defaults:
+              d.setdefault(k, v)
+          with open(p, "wb") as f:
+              plistlib.dump(d, f, fmt=plistlib.FMT_XML)
+          print("Info.plist normalizado:")
+          for k in sorted(d):
+              print(" ", k, "=", d[k])
+          PY
+
+      - name: Firmar el ejecutable (firma falsa con ldid)
+        run: |
+          chmod 755 Payload/LiveMixer.app/LiveMixer
+          LDID=""
+          if git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && (cd /tmp/ldid && make -j"$(nproc)") && [ -x /tmp/ldid/ldid ]; then
+            LDID=/tmp/ldid/ldid
+          else
+            echo "No se pudo compilar ldid desde fuente; probando con apt..."
+            sudo apt-get install -y ldid || true
+            LDID=$(command -v ldid || true)
+          fi
+          if [ -z "$LDID" ]; then
+            echo "ERROR: no se pudo obtener ldid; el IPA saldria sin firma y no abriria en el iPad."
+            exit 1
+          fi
+          echo "Usando ldid: $LDID"
+          "$LDID" -S Payload/LiveMixer.app/LiveMixer
+          "$LDID" -h Payload/LiveMixer.app/LiveMixer 2>&1 | head -n 10 || true
+          ls -la Payload/LiveMixer.app/LiveMixer
 
       - name: Verificar que el binario es armv7
         run: |
