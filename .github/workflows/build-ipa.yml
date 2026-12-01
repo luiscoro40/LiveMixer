@@ -244,6 +244,14 @@ jobs:
             /tmp/make_out.txt
             /tmp/sdk_diag.txt
 
+      - name: Verificar que el binario es armv7
+        run: |
+          test -s Payload/LiveMixer.app/LiveMixer || { echo "ERROR: no hay ejecutable en el IPA"; exit 1; }
+          file Payload/LiveMixer.app/LiveMixer
+          python3 -c 'import struct,sys;d=open("Payload/LiveMixer.app/LiveMixer","rb").read(12);m,c,s=struct.unpack("<III",d);print(hex(m),hex(c),s);sys.exit(0 if (m==0xfeedface and c==12) else 1)' || { echo "ERROR: el binario no es Mach-O armv7 de 32 bits"; exit 1; }
+          if grep -q "arm64" Payload/LiveMixer.app/Info.plist; then echo "ERROR: Info.plist menciona arm64"; exit 1; fi
+          grep -n -A2 -E "UIRequiredDeviceCapabilities|MinimumOSVersion|CFBundleExecutable" Payload/LiveMixer.app/Info.plist || true
+
       - name: Empaquetar LiveMixer.ipa
         run: |
           zip -r LiveMixer.ipa Payload/
