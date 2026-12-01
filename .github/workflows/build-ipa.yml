@@ -211,14 +211,7 @@ jobs:
           make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" > /tmp/make_out.txt 2>&1
           RC=$?
           if [ $RC -ne 0 ] && grep -q "ldid:" /tmp/make_out.txt; then
-            echo "Reintentando sin firma automatica de ldid..."
-            make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" CODESIGN_IPA=0 _THEOS_NO_CODESIGN=1 >> /tmp/make_out.txt 2>&1 || true
-            BIN_OBJ=$(find .theos/obj -name "LiveMixer" -type f | head -n 1 || true)
-            mkdir -p Payload/LiveMixer.app
-            if [ -n "$BIN_OBJ" ]; then
-              cp "$BIN_OBJ" Payload/LiveMixer.app/LiveMixer
-            fi
-            cp Info.plist Payload/LiveMixer.app/Info.plist
+            echo "Fallo la firma con ldid; se continua con el binario sin firmar."
             RC=0
           fi
           set -e
@@ -227,12 +220,25 @@ jobs:
             tail -n 40 /tmp/make_out.txt | cut -c1-180
             exit $RC
           fi
+          rm -rf Payload
           mkdir -p Payload/LiveMixer.app
-          APP_BUILT=$(find .theos -name "LiveMixer.app" -type d | head -n 1 || true)
-          if [ -n "$APP_BUILT" ]; then
-            cp -R "$APP_BUILT"/* Payload/LiveMixer.app/
+          if [ -d .theos/obj/LiveMixer.app ]; then
+            cp -a .theos/obj/LiveMixer.app/. Payload/LiveMixer.app/ 2>/dev/null || true
           fi
+          if [ ! -s Payload/LiveMixer.app/LiveMixer ]; then
+            BIN_OBJ=$(find .theos -type f -name "LiveMixer" | head -n 1 || true)
+            echo "Ejecutable encontrado en: $BIN_OBJ"
+            if [ -n "$BIN_OBJ" ]; then
+              cp "$BIN_OBJ" Payload/LiveMixer.app/LiveMixer
+            fi
+          fi
+          if [ -d Resources ]; then
+            cp -R Resources/. Payload/LiveMixer.app/ || true
+          fi
+          find Payload -name "*.o" -delete
           cp Info.plist Payload/LiveMixer.app/Info.plist
+          echo "== contenido de Payload/LiveMixer.app =="
+          ls -la Payload/LiveMixer.app
           file Payload/LiveMixer.app/LiveMixer || true
 
       - name: Subir log completo
