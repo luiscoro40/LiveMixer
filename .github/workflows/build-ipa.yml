@@ -1,3 +1,4 @@
+
 name: Build iOS 9.3.5 (armv7) IPA
 
 on:
@@ -8,35 +9,34 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
+
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Instalar dependencias de compilacion
+      - name: Instalar dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 fakeroot libc++-dev libc++abi-dev binutils pkg-config
+          sudo apt-get install -y git clang lld make perl zip unzip curl ca-certificates libssl-dev libplist-dev xz-utils python3 python3-pil fakeroot libc++-dev libc++abi-dev binutils pkg-config file cmake
 
       - name: Instalar Theos y SDK 9.3
         run: |
           export THEOS=$HOME/theos
           git clone --recursive https://github.com/theos/theos.git "$THEOS"
-
           mkdir -p "$THEOS/sdks"
-          curl -L -s "https://github.com/theos/sdks/archive/refs/heads/master.zip" -o /tmp/sdks.zip
+          curl -fL --retry 3 "https://github.com/theos/sdks/archive/refs/heads/master.zip" -o /tmp/sdks.zip
           unzip -q /tmp/sdks.zip -d /tmp/sdks_extracted
-          SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*9.3*.sdk" | head -n 1)
+          SDK_SRC=$(find /tmp/sdks_extracted -maxdepth 4 -type d -iname "*9.3*.sdk" | head -n 1)
           if [ -z "$SDK_SRC" ]; then
-            echo "ERROR: no se encontro un SDK 9.3. SDKs disponibles:"
-            find /tmp/sdks_extracted -maxdepth 3 -type d -iname "*.sdk"
+            echo "ERROR: No se encontro SDK 9.3"
+            find /tmp/sdks_extracted -type d -iname "*.sdk"
             exit 1
           fi
-          echo "Usando SDK: $SDK_SRC"
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
 
-      - name: Revisar y reparar librerias del SDK
+      - name: Reparar librerias SDK
         run: |
           export THEOS=$HOME/theos
           SDKLIB="$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib"
@@ -44,88 +44,48 @@ jobs:
             for f in "$SDKLIB"/lib*.A.$ext; do
               [ -e "$f" ] || continue
               base=$(basename "$f" .A.$ext)
-              if [ ! -e "$SDKLIB/$base.$ext" ]; then
-                ln -s "$(basename "$f")" "$SDKLIB/$base.$ext"
-              fi
+              [ -e "$SDKLIB/$base.$ext" ] || ln -s "$(basename "$f")" "$SDKLIB/$base.$ext"
             done
           done
           {
-            echo "== Contenido de usr/lib del SDK (objc, System, c++) =="
-            ls -la "$SDKLIB" | grep -i -E "objc|libSystem|libc\+\+" || echo "(no se encontro nada)"
-            echo "== Total de archivos en usr/lib =="
+            echo "== Librerias SDK =="
+            ls -la "$SDKLIB" | grep -i -E "objc|libSystem|libc\+\+" || true
             ls "$SDKLIB" | wc -l
           } | tee /tmp/sdk_diag.txt
 
-      - name: Crear stubs .tbd de librerias de sistema faltantes
+      - name: Crear stubs del SDK
         run: |
           SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
           mkdir -p "$SDK/usr/lib/system"
           grep -o '/usr/lib/system/[A-Za-z0-9_.+-]*\.dylib' "$SDK/usr/lib/libSystem.B.tbd" | sort -u > /tmp/reexports.txt || true
-          {
-            echo "== Re-exports de libSystem.B.tbd: $(wc -l < /tmp/reexports.txt) =="
-            while read -r p; do
-              [ -n "$p" ] || continue
-              base="${p%.dylib}"
-              if [ -e "$SDK$p" ] || [ -e "$SDK$base.tbd" ]; then
-                echo "ok: $p"
-              else
-                printf '%s\n' '---' 'archs: [ armv7, armv7s, arm64 ]' 'platform: ios' "install-name: $p" 'current-version: 1' 'compatibility-version: 1' 'exports:' '  - archs: [ armv7, armv7s, arm64 ]' '    symbols: [ __stub_dummy_symbol ]' '...' > "$SDK$base.tbd"
-                echo "FALTABA, stub .tbd creado: $p"
-              fi
-            done < /tmp/reexports.txt
-          } | tee -a /tmp/sdk_diag.txt
+          while read -r p; do
+            [ -n "$p" ] || continue
+            base="${p%.dylib}"
+            if [ ! -e "$SDK$p" ] && [ ! -e "$SDK$base.tbd" ]; then
+              printf '%s\n' '---' 'archs: [ armv7, armv7s, arm64 ]' 'platform: ios' "install-name: $p" 'current-version: 1' 'compatibility-version: 1' 'exports:' '  - archs: [ armv7, armv7s, arm64 ]' '    symbols: [ __stub_dummy_symbol ]' '...' > "$SDK$base.tbd"
+            fi
+          done < /tmp/reexports.txt
 
-      - name: Diagnostico de simbolos en el SDK
+      - name: Preparar librerias Linux
         run: |
-          SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
-          for sym in _memset ___gxx_personality_sj0; do
-            echo "== $sym aparece en estos .tbd: =="
-            grep -rlw -- "$sym" "$SDK/usr/lib" --include='*.tbd' 2>/dev/null | head -n 5 || true
-            echo "(fin)"
-          done | tee -a /tmp/sdk_diag.txt
-
-      - name: Preparar libtinfo.so.5 y libcrypto.so.1.1
-        run: |
-          rm -f /usr/lib/x86_64-linux-gnu/libtinfo.so.5 /usr/lib/x86_64-linux-gnu/libtinfo.so.5.9
           mkdir -p "$HOME/compat" /tmp/tinfo
-          cd /tmp/tinfo
-
-          GOT_TINFO=0
-          DEB_NAME=$(curl -fsSL --connect-timeout 10 --max-time 20 "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/" 2>/dev/null | grep -oE 'libtinfo5_[^"<>]+_amd64\.deb' | tail -n 1 || true)
-          if [ -n "$DEB_NAME" ] && curl -fsSL --connect-timeout 10 --max-time 25 "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/$DEB_NAME" -o /tmp/tinfo/lt5.deb && [ -s /tmp/tinfo/lt5.deb ]; then
-            rm -rf /tmp/tinfo/x5 && mkdir -p /tmp/tinfo/x5
-            dpkg -x /tmp/tinfo/lt5.deb /tmp/tinfo/x5 || true
-            CAND=$(find /tmp/tinfo/x5 -type f -name 'libtinfo.so.5*' | head -n 1 || true)
-            if [ -n "$CAND" ] && strings "$CAND" | grep -q "NCURSES_TINFO_5.0.19991023"; then
-              cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat/" 2>/dev/null || cp -a "$CAND" "$HOME/compat/libtinfo.so.5"
-              sudo cp -a /tmp/tinfo/x5/lib/x86_64-linux-gnu/libtinfo.so.5* /usr/lib/x86_64-linux-gnu/ 2>/dev/null || sudo cp -a "$CAND" /usr/lib/x86_64-linux-gnu/libtinfo.so.5
-              GOT_TINFO=1
-              echo "libtinfo5 real instalado: $DEB_NAME"
+          sudo apt-get install -y libtinfo5 || true
+          CAND=$(find /usr/lib /lib -name 'libtinfo.so.5*' -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$CAND" ]; then
+            cp -a "$CAND" "$HOME/compat/libtinfo.so.5"
+          fi
+          SSL_NAME=$(curl -fsSL "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/" | grep -oE 'libssl1\.1_[^"<>]+_amd64\.deb' | tail -n 1 || true)
+          if [ -n "$SSL_NAME" ]; then
+            curl -fL "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/$SSL_NAME" -o /tmp/tinfo/ssl.deb || true
+            if [ -s /tmp/tinfo/ssl.deb ]; then
+              mkdir -p /tmp/tinfo/xssl
+              dpkg -x /tmp/tinfo/ssl.deb /tmp/tinfo/xssl || true
+              find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) -exec cp -a {} "$HOME/compat/" \; || true
             fi
           fi
+          ls -la "$HOME/compat"
 
-          if [ "$GOT_TINFO" -eq 0 ]; then
-            echo "Generando libreria compatible libtinfo.so.5..."
-            printf 'int tgetent(char *bp, const char *name) { (void)bp; (void)name; return -1; }\nint tgetflag(const char *id) { (void)id; return 0; }\nint tgetnum(const char *id) { (void)id; return -1; }\nchar *tgetstr(const char *id, char **area) { (void)id; (void)area; return 0; }\nchar *tgoto(const char *cap, int col, int row) { (void)cap; (void)col; (void)row; return 0; }\nint tputs(const char *str, int affcnt, int (*putc)(int)) { (void)str; (void)affcnt; (void)putc; return 0; }\nint tigetflag(const char *capname) { (void)capname; return -1; }\nint tigetnum(const char *capname) { (void)capname; return -1; }\nchar *tigetstr(const char *capname) { (void)capname; return 0; }\nint setupterm(const char *term, int filedes, int *errret) { (void)term; (void)filedes; if (errret) *errret = -1; return -1; }\n' > /tmp/tinfo/tinfo_stub.c
-            printf 'NCURSES_TINFO_5.0.19991023 {\n  global:\n    tgetent; tgetflag; tgetnum; tgetstr; tgoto; tputs;\n    tigetflag; tigetnum; tigetstr; setupterm;\n  local:\n    *;\n};\n' > /tmp/tinfo/tinfo.map
-            clang -shared -fPIC -Wl,--version-script=/tmp/tinfo/tinfo.map /tmp/tinfo/tinfo_stub.c -o /tmp/tinfo/libtinfo.so.5.9
-            ln -sf libtinfo.so.5.9 /tmp/tinfo/libtinfo.so.5
-            cp -a /tmp/tinfo/libtinfo.so.5* "$HOME/compat/"
-            sudo cp -a /tmp/tinfo/libtinfo.so.5* /usr/lib/x86_64-linux-gnu/
-          fi
-
-          SSL_NAME=$(curl -fsSL --connect-timeout 10 --max-time 20 "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/" 2>/dev/null | grep -oE 'libssl1\.1_[^"<>]+_amd64\.deb' | tail -n 1 || true)
-          if [ -n "$SSL_NAME" ] && curl -fsSL --connect-timeout 10 --max-time 25 "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/$SSL_NAME" -o /tmp/tinfo/ssl.deb && [ -s /tmp/tinfo/ssl.deb ]; then
-            rm -rf /tmp/tinfo/xssl && mkdir -p /tmp/tinfo/xssl
-            dpkg -x /tmp/tinfo/ssl.deb /tmp/tinfo/xssl || true
-            cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) "$HOME/compat/" 2>/dev/null || true
-            sudo cp -a $(find /tmp/tinfo/xssl -type f \( -name 'libcrypto.so.1.1*' -o -name 'libssl.so.1.1*' \) 2>/dev/null) /usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
-          fi
-
-          sudo ldconfig
-          ls -la /usr/lib/x86_64-linux-gnu/libtinfo.so.5* "$HOME/compat"
-
-      - name: Instalar toolchain precompilado (ld64 con soporte .tbd)
+      - name: Instalar toolchain iOS
         run: |
           export THEOS=$HOME/theos
           curl -fL --retry 3 -o /tmp/ios-toolchain.tar.lzma "https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
@@ -134,35 +94,21 @@ jobs:
           TCDIR=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)
           mkdir -p "$THEOS/toolchain/linux/iphone"
           cp -a "$TCDIR"/. "$THEOS/toolchain/linux/iphone/"
-          echo "== bin del toolchain =="
-          ls "$THEOS/toolchain/linux/iphone/bin"
           LD64=$(find "$THEOS/toolchain/linux/iphone" \( -name ld64 -o -name ld64.ld64 \) \( -type f -o -type l \) | head -n 1)
-          if [ -z "$LD64" ]; then
-            echo "ERROR: no se encontro ld64 en el toolchain"
-            exit 1
-          fi
+          [ -n "$LD64" ] || { echo "ERROR: ld64 no encontrado"; exit 1; }
           echo "$LD64" > "$HOME/ld64_path.txt"
-          echo "ld64 en: $LD64"
           export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
-          echo "== verificacion de librerias de ld64 =="
-          for l in "$THEOS/toolchain/linux/iphone/lib/libLTO.so.10svn" "$THEOS/toolchain/linux/iphone/lib/libtapi.so.10svn" "$LD64"; do
-            ldd "$l" 2>&1 | grep -E "not found|version" || echo "ok: $(basename "$l")"
-          done
-          "$LD64" -v 2>&1 | head -n 3 || true
-          echo "== cabeceras libc++ dentro del toolchain =="
-          find "$THEOS/toolchain/linux/iphone" -path "*c++/v1/atomic" | head -n 3 || true
-          echo "(fin de busqueda)"
+          ldd "$LD64" || true
+          "$LD64" -v 2>&1 | head -n 5 || true
 
-      - name: Crear wrapper de clang para armv7
+      - name: Crear wrapper clang ARMv7
         run: |
           export THEOS=$HOME/theos
           : > "$HOME/libcxx_inc.txt"
-          for f in $(find /usr/lib/llvm-* /usr/include -type f \( -path "*c++/v1/atomic" -o -name "__config_site" \) 2>/dev/null); do
+          while IFS= read -r f; do
             echo "-cxx-isystem $(dirname "$f")" >> "$HOME/libcxx_inc.txt"
-          done
+          done < <(find /usr/lib/llvm-* /usr/include -type f \( -path "*c++/v1/atomic" -o -name "__config_site" \) 2>/dev/null)
           sort -u "$HOME/libcxx_inc.txt" -o "$HOME/libcxx_inc.txt"
-          echo "Rutas libc++ encontradas:"
-          cat "$HOME/libcxx_inc.txt"
           W="$THEOS/toolchain/linux/iphone/bin/clang"
           rm -f "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
           cat > "$W" <<'EOF'
@@ -201,7 +147,7 @@ jobs:
           chmod +x "$W"
           ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
 
-      - name: Compilar binario armv7 para iOS 9.3.5
+      - name: Compilar LiveMixer ARMv7
         run: |
           export THEOS=$HOME/theos
           export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
@@ -210,36 +156,229 @@ jobs:
           set +e
           make all V=1 FINALPACKAGE=1 ARCHS=armv7 TARGET="iphone:clang:9.3:9.0" > /tmp/make_out.txt 2>&1
           RC=$?
-          if [ $RC -ne 0 ] && grep -q "ldid:" /tmp/make_out.txt; then
-            echo "Fallo la firma con ldid; se continua con el binario sin firmar."
-            RC=0
-          fi
           set -e
-          if [ $RC -ne 0 ]; then
-            echo "=== ULTIMAS 40 LINEAS DEL LOG ==="
-            tail -n 40 /tmp/make_out.txt | cut -c1-180
-            exit $RC
+          if [ "$RC" -ne 0 ]; then
+            tail -n 60 /tmp/make_out.txt
+            exit "$RC"
           fi
-          rm -rf Payload
           mkdir -p Payload/LiveMixer.app
           if [ -d .theos/obj/LiveMixer.app ]; then
-            cp -a .theos/obj/LiveMixer.app/. Payload/LiveMixer.app/ 2>/dev/null || true
+            cp -a .theos/obj/LiveMixer.app/. Payload/LiveMixer.app/
           fi
           if [ ! -s Payload/LiveMixer.app/LiveMixer ]; then
-            BIN_OBJ=$(find .theos -type f -name "LiveMixer" | head -n 1 || true)
-            echo "Ejecutable encontrado en: $BIN_OBJ"
-            if [ -n "$BIN_OBJ" ]; then
-              cp "$BIN_OBJ" Payload/LiveMixer.app/LiveMixer
-            fi
+            BIN_OBJ=$(find .theos -type f -name LiveMixer | head -n 1 || true)
+            [ -n "$BIN_OBJ" ] || { echo "ERROR: ejecutable LiveMixer no encontrado"; exit 1; }
+            cp "$BIN_OBJ" Payload/LiveMixer.app/LiveMixer
           fi
           if [ -d Resources ]; then
-            cp -R Resources/. Payload/LiveMixer.app/ || true
+            cp -R Resources/. Payload/LiveMixer.app/
           fi
           find Payload -name "*.o" -delete
-          cp Info.plist Payload/LiveMixer.app/Info.plist
-          echo "== contenido de Payload/LiveMixer.app =="
-          ls -la Payload/LiveMixer.app
-          file Payload/LiveMixer.app/LiveMixer || true
+          if [ -f Info.plist ]; then
+            cp Info.plist Payload/LiveMixer.app/Info.plist
+          fi
+          test -s Payload/LiveMixer.app/LiveMixer
+          test -s Payload/LiveMixer.app/Info.plist
+
+      - name: Normalizar Info.plist
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="Payload/LiveMixer.app"
+          TARGET="$APP/Info.plist"
+          SOURCE="Info.plist"
+
+          mkdir -p "$APP"
+
+          if [ ! -f "$TARGET" ]; then
+            if [ -f "$SOURCE" ]; then
+              cp "$SOURCE" "$TARGET"
+            else
+              echo "ERROR: No existe Info.plist"
+              exit 1
+            fi
+          fi
+
+          python3 - <<'PY'
+          import plistlib
+          import sys
+
+          path = "Payload/LiveMixer.app/Info.plist"
+
+          try:
+              with open(path, "rb") as f:
+                  data = plistlib.load(f)
+          except Exception as e:
+              sys.exit("ERROR leyendo Info.plist: " + str(e))
+
+          if not isinstance(data, dict):
+              sys.exit("ERROR: Info.plist no es un diccionario")
+
+          data["CFBundleExecutable"] = "LiveMixer"
+          data.setdefault("CFBundleIdentifier", "com.luiscoro.livemixer")
+          data.setdefault("CFBundleName", "LiveMixer")
+          data.setdefault("CFBundleDisplayName", "LiveMixer")
+          data.setdefault("CFBundleVersion", "1")
+          data.setdefault("CFBundleShortVersionString", "1.0")
+          data["CFBundlePackageType"] = "APPL"
+          data["CFBundleInfoDictionaryVersion"] = "6.0"
+          data["LSRequiresIPhoneOS"] = True
+          data["MinimumOSVersion"] = "9.0"
+          data["UIDeviceFamily"] = [1, 2]
+          data["UIRequiredDeviceCapabilities"] = ["armv7"]
+          data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
+
+          with open(path, "wb") as f:
+              plistlib.dump(data, f, fmt=plistlib.FMT_XML, sort_keys=True)
+
+          with open(path, "rb") as f:
+              check = plistlib.load(f)
+
+          assert check["CFBundleExecutable"] == "LiveMixer"
+          assert check["UIDeviceFamily"] == [1, 2]
+          assert check["MinimumOSVersion"] == "9.0"
+          assert check["UIRequiredDeviceCapabilities"] == ["armv7"]
+
+          print("INFO.PLIST NORMALIZADO CORRECTAMENTE")
+          PY
+
+          test -s "$TARGET"
+
+      - name: Crear iconos de LiveMixer
+        run: |
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          import plistlib
+          import os
+
+          app = "Payload/LiveMixer.app"
+          os.makedirs(app, exist_ok=True)
+
+          for size in [76, 152]:
+              img = Image.new("RGB", (size, size))
+              px = img.load()
+
+              for y in range(size):
+                  for x in range(size):
+                      t = y / size
+                      px[x, y] = (15, int(25 + 30*t), int(55 + 65*t))
+
+              d = ImageDraw.Draw(img)
+              m = int(size * 0.12)
+
+              d.rounded_rectangle(
+                  (m, m, size-m, size-m),
+                  radius=int(size*0.16),
+                  outline=(50, 210, 255),
+                  width=max(2, size//38)
+              )
+
+              for x, h in [(0.29,0.55),(0.42,0.35),(0.55,0.68),(0.68,0.43)]:
+                  cx = int(size*x)
+                  top = int(size*(0.75-h))
+                  bottom = int(size*0.75)
+                  d.rounded_rectangle(
+                      (cx-size*0.035,top,cx+size*0.035,bottom),
+                      radius=max(2,size//30),
+                      fill=(40,220,255)
+                  )
+
+              img.save(f"{app}/AppIcon{size}x{size}~ipad.png")
+
+          path = f"{app}/Info.plist"
+
+          with open(path, "rb") as f:
+              info = plistlib.load(f)
+
+          icons = ["AppIcon76x76~ipad", "AppIcon152x152~ipad"]
+
+          info["CFBundleIconFiles"] = icons
+          info["CFBundleIcons"] = {
+              "CFBundlePrimaryIcon": {
+                  "CFBundleIconFiles": icons
+              }
+          }
+
+          with open(path, "wb") as f:
+              plistlib.dump(info, f, fmt=plistlib.FMT_XML)
+
+          print("Iconos creados correctamente")
+          PY
+
+      - name: Firmar ejecutable con ldid
+        run: |
+          set -e
+          BIN="Payload/LiveMixer.app/LiveMixer"
+          chmod 755 "$BIN"
+
+          if git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && (cd /tmp/ldid && make -j"$(nproc)") && [ -x /tmp/ldid/ldid ]; then
+            LDID=/tmp/ldid/ldid
+          else
+            sudo apt-get install -y ldid
+            LDID=$(command -v ldid)
+          fi
+
+          test -x "$LDID"
+          "$LDID" -S "$BIN"
+          "$LDID" -h "$BIN" || true
+
+          echo "Firma ad-hoc aplicada"
+          ls -l "$BIN"
+
+      - name: Verificar arquitectura ARMv7
+        run: |
+          set -e
+          BIN="Payload/LiveMixer.app/LiveMixer"
+          test -s "$BIN"
+          file "$BIN"
+
+          python3 - <<'PY'
+          import struct
+          import sys
+
+          with open("Payload/LiveMixer.app/LiveMixer", "rb") as f:
+              data = f.read(12)
+
+          if len(data) < 12:
+              sys.exit("ERROR: ejecutable incompleto")
+
+          magic, cpu, subtype = struct.unpack("<III", data)
+
+          print("Magic:", hex(magic))
+          print("CPU:", cpu)
+          print("Subtype:", subtype)
+
+          if magic != 0xfeedface:
+              sys.exit("ERROR: no es Mach-O de 32 bits")
+
+          if cpu != 12:
+              sys.exit("ERROR: no es ARM")
+
+          if (subtype & 0xff) != 9:
+              sys.exit("ERROR: no corresponde a ARMv7")
+
+          print("VERIFICACION ARMv7 CORRECTA")
+          PY
+
+          python3 - <<'PY'
+          import plistlib
+          with open("Payload/LiveMixer.app/Info.plist", "rb") as f:
+              p = plistlib.load(f)
+          assert p["CFBundleExecutable"] == "LiveMixer"
+          assert p["MinimumOSVersion"] == "9.0"
+          assert p["UIDeviceFamily"] == [1, 2]
+          print("Info.plist verificado")
+          PY
+
+      - name: Verificar estructura de aplicacion
+        run: |
+          set -e
+          test -s Payload/LiveMixer.app/LiveMixer
+          test -s Payload/LiveMixer.app/Info.plist
+          test -s Payload/LiveMixer.app/AppIcon76x76~ipad.png
+          test -s Payload/LiveMixer.app/AppIcon152x152~ipad.png
+          echo "== Contenido de LiveMixer.app =="
+          ls -lah Payload/LiveMixer.app
 
       - name: Subir log completo
         if: always()
@@ -249,72 +388,19 @@ jobs:
           path: |
             /tmp/make_out.txt
             /tmp/sdk_diag.txt
+          if-no-files-found: warn
 
-      - name: Normalizar Info.plist
+      - name: Empaquetar LiveMixer IPA
         run: |
-          python3 - <<'PY'
-          import plistlib
-          p = "Payload/LiveMixer.app/Info.plist"
-          with open(p, "rb") as f:
-              d = plistlib.load(f)
-          d["CFBundleExecutable"] = "LiveMixer"
-          d["UIRequiredDeviceCapabilities"] = ["armv7"]
-          defaults = [
-              ("CFBundleIdentifier", "com.luiscoro.livemixer"),
-              ("CFBundleName", "LiveMixer"),
-              ("CFBundleDisplayName", "LiveMixer"),
-              ("CFBundleVersion", "1"),
-              ("CFBundleShortVersionString", "1.0"),
-              ("CFBundlePackageType", "APPL"),
-              ("CFBundleInfoDictionaryVersion", "6.0"),
-              ("LSRequiresIPhoneOS", True),
-              ("MinimumOSVersion", "9.0"),
-              ("CFBundleSupportedPlatforms", ["iPhoneOS"]),
-              ("UIDeviceFamily", [1, 2]),
-          ]
-          for k, v in defaults:
-              d.setdefault(k, v)
-          with open(p, "wb") as f:
-              plistlib.dump(d, f, fmt=plistlib.FMT_XML)
-          print("Info.plist normalizado:")
-          for k in sorted(d):
-              print(" ", k, "=", d[k])
-          PY
+          set -e
+          rm -f LiveMixer.ipa
+          zip -r LiveMixer.ipa Payload
+          test -s LiveMixer.ipa
+          unzip -t LiveMixer.ipa
 
-      - name: Firmar el ejecutable (firma falsa con ldid)
-        run: |
-          chmod 755 Payload/LiveMixer.app/LiveMixer
-          LDID=""
-          if git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && (cd /tmp/ldid && make -j"$(nproc)") && [ -x /tmp/ldid/ldid ]; then
-            LDID=/tmp/ldid/ldid
-          else
-            echo "No se pudo compilar ldid desde fuente; probando con apt..."
-            sudo apt-get install -y ldid || true
-            LDID=$(command -v ldid || true)
-          fi
-          if [ -z "$LDID" ]; then
-            echo "ERROR: no se pudo obtener ldid; el IPA saldria sin firma y no abriria en el iPad."
-            exit 1
-          fi
-          echo "Usando ldid: $LDID"
-          "$LDID" -S Payload/LiveMixer.app/LiveMixer
-          "$LDID" -h Payload/LiveMixer.app/LiveMixer 2>&1 | head -n 10 || true
-          ls -la Payload/LiveMixer.app/LiveMixer
-
-      - name: Verificar que el binario es armv7
-        run: |
-          test -s Payload/LiveMixer.app/LiveMixer || { echo "ERROR: no hay ejecutable en el IPA"; exit 1; }
-          file Payload/LiveMixer.app/LiveMixer
-          python3 -c 'import struct,sys;d=open("Payload/LiveMixer.app/LiveMixer","rb").read(12);m,c,s=struct.unpack("<III",d);print(hex(m),hex(c),s);sys.exit(0 if (m==0xfeedface and c==12) else 1)' || { echo "ERROR: el binario no es Mach-O armv7 de 32 bits"; exit 1; }
-          if grep -q "arm64" Payload/LiveMixer.app/Info.plist; then echo "ERROR: Info.plist menciona arm64"; exit 1; fi
-          grep -n -A2 -E "UIRequiredDeviceCapabilities|MinimumOSVersion|CFBundleExecutable" Payload/LiveMixer.app/Info.plist || true
-
-      - name: Empaquetar LiveMixer.ipa
-        run: |
-          zip -r LiveMixer.ipa Payload/
-
-      - name: Subir artefacto LiveMixer-IPA
+      - name: Subir artefacto LiveMixer IPA
         uses: actions/upload-artifact@v4
         with:
           name: LiveMixer-IPA
           path: LiveMixer.ipa
+          if-no-files-found: error
