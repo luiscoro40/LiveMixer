@@ -178,41 +178,58 @@ jobs:
             cp Info.plist Payload/LiveMixer.app/Info.plist
           fi
           test -s Payload/LiveMixer.app/LiveMixer
-          test -s Payload/LiveMixer.app/Info.plist
 
       - name: Normalizar Info.plist
         shell: bash
         run: |
           set -euo pipefail
+
           APP="Payload/LiveMixer.app"
           TARGET="$APP/Info.plist"
           SOURCE="Info.plist"
 
           mkdir -p "$APP"
-
-          if [ ! -f "$TARGET" ]; then
-            if [ -f "$SOURCE" ]; then
-              cp "$SOURCE" "$TARGET"
-            else
-              echo "ERROR: No existe Info.plist"
-              exit 1
-            fi
-          fi
+          test -s "$APP/LiveMixer" || {
+            echo "ERROR: No existe el ejecutable LiveMixer"
+            exit 1
+          }
 
           python3 - <<'PY'
           import plistlib
-          import sys
+          import os
 
-          path = "Payload/LiveMixer.app/Info.plist"
+          app = "Payload/LiveMixer.app"
+          target = os.path.join(app, "Info.plist")
+          source = "Info.plist"
 
-          try:
-              with open(path, "rb") as f:
-                  data = plistlib.load(f)
-          except Exception as e:
-              sys.exit("ERROR leyendo Info.plist: " + str(e))
+          data = {}
 
-          if not isinstance(data, dict):
-              sys.exit("ERROR: Info.plist no es un diccionario")
+          def read_plist(path):
+              if not os.path.isfile(path) or os.path.getsize(path) == 0:
+                  return None
+              try:
+                  with open(path, "rb") as f:
+                      result = plistlib.load(f)
+                  if isinstance(result, dict):
+                      return result
+              except Exception as error:
+                  print("Aviso: no se pudo leer", path, "-", error)
+              return None
+
+          # Primero intenta recuperar el plist existente.
+          data = read_plist(target) or {}
+
+          # Si no sirve, intenta usar el plist original del proyecto.
+          if not data:
+              recovered = read_plist(source)
+              if recovered:
+                  data = recovered
+                  print("Info.plist recuperado desde el proyecto")
+
+          # Si ambos están dañados, crea uno nuevo válido.
+          if not data:
+              print("Aviso: creando Info.plist nuevo")
+              data = {}
 
           data["CFBundleExecutable"] = "LiveMixer"
           data.setdefault("CFBundleIdentifier", "com.luiscoro.livemixer")
@@ -227,19 +244,23 @@ jobs:
           data["UIDeviceFamily"] = [1, 2]
           data["UIRequiredDeviceCapabilities"] = ["armv7"]
           data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
+          data.setdefault("UIBackgroundModes", ["audio"])
 
-          with open(path, "wb") as f:
+          with open(target, "wb") as f:
               plistlib.dump(data, f, fmt=plistlib.FMT_XML, sort_keys=True)
 
-          with open(path, "rb") as f:
+          # Comprobar que el archivo nuevo se puede leer.
+          with open(target, "rb") as f:
               check = plistlib.load(f)
 
+          assert isinstance(check, dict)
           assert check["CFBundleExecutable"] == "LiveMixer"
           assert check["UIDeviceFamily"] == [1, 2]
           assert check["MinimumOSVersion"] == "9.0"
           assert check["UIRequiredDeviceCapabilities"] == ["armv7"]
 
-          print("INFO.PLIST NORMALIZADO CORRECTAMENTE")
+          print("INFO.PLIST REPARADO Y NORMALIZADO CORRECTAMENTE")
+          print("Bundle ID:", check["CFBundleIdentifier"])
           PY
 
           test -s "$TARGET"
