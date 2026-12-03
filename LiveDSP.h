@@ -33,24 +33,26 @@ enum { StyleRoom = 0, StyleHall = 1, StylePlate = 2, StyleVocal = 3, StyleGranHa
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
-inline float dbToLinear(float db) noexcept {
+inline float dbToLinear(float db) {
     if (db <= -60.0f) return 0.0f;
     return std::pow(10.0f, db / 20.0f);
 }
 
 // Evita números denormales (muy lentos en ARMv7 con VFP).
-inline float flushDenormal(float v) noexcept {
+// Nota: sin "noexcept" ni tanh a propósito: el SDK 9.3 del enlazado no trae std::terminate.
+inline float flushDenormal(float v) {
     return (std::fabs(v) < 1.0e-15f) ? 0.0f : v;
 }
 
 // Limitador suave: lineal hasta 0.8, curva suave por encima, nunca pasa de 1.0.
 // Sustituye al tanh que deformaba la señal incluso a niveles normales.
-inline float softClip(float x) noexcept {
+inline float softClip(float x) {
     const float T = 0.8f;
     float a = std::fabs(x);
     if (!(a < 1.0e4f)) return 0.0f;      // NaN / infinito -> silencio
     if (a <= T) return x;
-    float y = T + (1.0f - T) * std::tanh((a - T) / (1.0f - T));
+    float z = (a - T) / (1.0f - T);
+    float y = T + (1.0f - T) * (z / (1.0f + z));   // curva suave, nunca llega a 1.0
     return (x < 0.0f) ? -y : y;
 }
 
@@ -93,7 +95,7 @@ struct Biquad {
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
     float z1 = 0, z2 = 0;
 
-    void setPeaking(float fs, float f0, float q, float gainDB) noexcept {
+    void setPeaking(float fs, float f0, float q, float gainDB) {
         float A = std::pow(10.0f, gainDB / 40.0f);
         float w0 = 2.0f * 3.14159265f * f0 / fs;
         float alpha = std::sin(w0) / (2.0f * q);
@@ -106,7 +108,7 @@ struct Biquad {
         a2 = (1.0f - alpha / A) / a0;
     }
 
-    void setHighShelf(float fs, float f0, float gainDB) noexcept {
+    void setHighShelf(float fs, float f0, float gainDB) {
         float A = std::pow(10.0f, gainDB / 40.0f);
         float w0 = 2.0f * 3.14159265f * f0 / fs;
         float alpha = std::sin(w0) / 2.0f * std::sqrt(2.0f);
@@ -120,9 +122,9 @@ struct Biquad {
         a2 = ((A + 1.0f) - (A - 1.0f) * cosw0 - 2.0f * sqA * alpha) / a0;
     }
 
-    void reset() noexcept { z1 = 0; z2 = 0; }
+    void reset() { z1 = 0; z2 = 0; }
 
-    inline float process(float x) noexcept {
+    inline float process(float x) {
         float y = b0 * x + z1;
         z1 = flushDenormal(b1 * x - a1 * y + z2);
         z2 = flushDenormal(b2 * x - a2 * y);
@@ -139,9 +141,9 @@ struct Allpass {
     int pos = 0;
 
     Allpass() { std::memset(buf, 0, sizeof(buf)); }
-    void clear() noexcept { std::memset(buf, 0, sizeof(buf)); pos = 0; }
+    void clear() { std::memset(buf, 0, sizeof(buf)); pos = 0; }
 
-    inline float process(float x) noexcept {
+    inline float process(float x) {
         float b = buf[pos];
         float out = -x + b;
         buf[pos] = flushDenormal(x + b * 0.5f);
@@ -174,7 +176,7 @@ struct MonoReverb {
         allpass[1].len = 441;
     }
 
-    void clear() noexcept {
+    void clear() {
         std::memset(combBuffers, 0, sizeof(combBuffers));
         for (int i = 0; i < kNumCombs; ++i) { combPos[i] = 0; combStore[i] = 0; }
         for (int i = 0; i < kNumAllpass; ++i) allpass[i].clear();
@@ -182,7 +184,7 @@ struct MonoReverb {
     }
 
     // Aplica estilo, tiempo de decaimiento y presencia. Se llama solo cuando cambian.
-    void configure(float fs, int style, float decaySec, float presenceDB) noexcept {
+    void configure(float fs, int style, float decaySec, float presenceDB) {
         if (style < 0 || style >= kNumReverbStyles) style = StyleVocal;
         const float scale = fs / 44100.0f;
         const float decay = std::max(0.2f, decaySec);
@@ -205,7 +207,7 @@ struct MonoReverb {
     }
 
     // Devuelve solo la parte "mojada" (100% reverb).
-    inline float processWet(float input) noexcept {
+    inline float processWet(float input) {
         float wet = 0.0f;
         for (int i = 0; i < kNumCombs; ++i) {
             int pos = combPos[i];
@@ -257,9 +259,9 @@ struct ChannelDSP {
         for (int b = 0; b < kNumEQBands; ++b) eqDB[b].store(0.0f);
     }
 
-    void markAllDirty() noexcept { eqDirty.store(true); revDirty.store(true); }
+    void markAllDirty() { eqDirty.store(true); revDirty.store(true); }
 
-    void resetState() noexcept {
+    void resetState() {
         for (int b = 0; b < kNumEQBands; ++b) eq[b].reset();
         reverb.clear();
         smoothGain = 0.0f;
@@ -269,7 +271,7 @@ struct ChannelDSP {
 
     // Procesa "n" muestras de "in" hacia "out" (pueden ser el mismo buffer).
     // Devuelve el pico de salida (después del fader).
-    float processBlock(const float *in, float *out, int n, float fs, float smoothCoeff) noexcept {
+    float processBlock(const float *in, float *out, int n, float fs, float smoothCoeff) {
         if (eqDirty.exchange(false)) {
             for (int b = 0; b < kNumEQBands; ++b) {
                 eq[b].setPeaking(fs, kEQFreqs[b], 1.414f, eqDB[b].load());
