@@ -6,17 +6,26 @@ typedef NS_ENUM(NSInteger, OutputRoute) {
     OutputRouteBoth = 2
 };
 
+typedef NS_ENUM(NSInteger, RCAInputSelection) {
+    RCAInputLeft = 0,
+    RCAInputRight = 1,
+    RCAInputBothMono = 2
+};
+
 typedef NS_ENUM(NSInteger, ReverbStyle) {
     ReverbStyleRoom = 0,
     ReverbStyleHall = 1,
     ReverbStylePlate = 2,
-    ReverbStyleVocal = 3
+    ReverbStyleVocal = 3,
+    ReverbStyleLargeHall = 4,
+    ReverbStyleConcert = 5
 };
 
 @interface LiveAudioEngine : NSObject
 
 @property (nonatomic, readonly) BOOL isHardwareConnected;
 @property (nonatomic, readonly) double sampleRate;
+@property (nonatomic, readonly) NSInteger inputChannelCount;
 
 - (BOOL)startEngine;
 - (void)stopEngine;
@@ -31,8 +40,16 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 - (void)setChannel:(NSInteger)ch route:(OutputRoute)route;
 - (OutputRoute)channelRoute:(NSInteger)ch;
 
+// Selección de la fuente RCA del canal 3: L, R o L+R sumados a mono.
+- (void)setRCAInputSelection:(RCAInputSelection)selection;
+- (RCAInputSelection)rcaInputSelection;
+
 - (void)setChannel:(NSInteger)ch eqBand:(NSInteger)band gainDB:(float)db;
 - (float)channel:(NSInteger)ch eqBandGainDB:(NSInteger)band;
+- (void)setChannel:(NSInteger)ch eqEnabled:(BOOL)enabled;
+- (BOOL)channelEQEnabled:(NSInteger)ch;
+- (void)setChannel:(NSInteger)ch reverbEnabled:(BOOL)enabled;
+- (BOOL)channelReverbEnabled:(NSInteger)ch;
 
 - (void)setChannel:(NSInteger)ch reverbStyle:(ReverbStyle)style;
 - (ReverbStyle)channelReverbStyle:(NSInteger)ch;

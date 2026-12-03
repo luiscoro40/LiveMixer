@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <array>
+#include <algorithm>
 
 static constexpr int kNumChannels = 3;
 static constexpr int kNumEQBands = 10;
@@ -64,6 +65,9 @@ struct MonoReverb {
             case 0: combLengths[0]=743;  combLengths[1]=887;  combLengths[2]=1013; combLengths[3]=1151; break;
             case 1: combLengths[0]=1557; combLengths[1]=1879; combLengths[2]=2143; combLengths[3]=2473; break;
             case 2: combLengths[0]=1116; combLengths[1]=1356; combLengths[2]=1617; combLengths[3]=1913; break;
+            case 3: combLengths[0]=937;  combLengths[1]=1181; combLengths[2]=1429; combLengths[3]=1699; break;
+            case 4: combLengths[0]=2101; combLengths[1]=2371; combLengths[2]=2683; combLengths[3]=3011; break;
+            case 5: combLengths[0]=2731; combLengths[1]=3001; combLengths[2]=3301; combLengths[3]=3571; break;
             default:combLengths[0]=937;  combLengths[1]=1181; combLengths[2]=1429; combLengths[3]=1699; break;
         }
     }
@@ -91,10 +95,13 @@ struct ChannelDSP {
     std::atomic<bool> enabled{true};
     std::atomic<float> faderDB{0.0f};
     std::atomic<int> route{OutputRouteBoth};
+    std::atomic<int> rcaSelection{RCAInputBothMono};
     std::atomic<float> eqDB[kNumEQBands];
     std::atomic<bool> eqDirty{true};
+    std::atomic<bool> eqEnabled{true};
 
     std::atomic<int> revStyle{ReverbStyleVocal};
+    std::atomic<bool> revEnabled{false};
     std::atomic<float> revMix{0.0f};
     std::atomic<float> revPresenceDB{0.0f};
     std::atomic<float> revDecaySec{1.4f};
@@ -117,6 +124,7 @@ struct ChannelDSP {
     float _masterSmoothGain;
     Biquad _masterEQ[3];
     float _fs;
+    NSInteger _inputChannelCount;
 }
 
 static inline float dbToLinear(float db) noexcept {
@@ -155,6 +163,7 @@ static OSStatus RenderCallback(void *inRefCon,
 }
 
 - (double)sampleRate { return _fs; }
+- (NSInteger)inputChannelCount { return _inputChannelCount; }
 
 - (BOOL)startEngine {
     AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -164,8 +173,17 @@ static OSStatus RenderCallback(void *inRefCon,
                    error:&err];
     [session setPreferredSampleRate:44100.0 error:&err];
     [session setPreferredIOBufferDuration:256.0 / 44100.0 error:&err];
+    // Solicitar hasta cuatro canales discretos cuando la interfaz los exponga:
+    // MIC/LINE 1, MIC/LINE 2 y AUX RCA L/R.
+    NSInteger maxInputChannels = (NSInteger)session.maximumInputNumberOfChannels;
+    NSInteger requestedInputChannels = (maxInputChannels >= 4) ? 4 : maxInputChannels;
+    if (requestedInputChannels < 1) requestedInputChannels = 2;
+    [session setPreferredInputNumberOfChannels:requestedInputChannels error:&err];
     [session setActive:YES error:&err];
     _fs = (float)session.sampleRate;
+    _inputChannelCount = (NSInteger)session.inputNumberOfChannels;
+    if (_inputChannelCount < 1) _inputChannelCount = 2;
+    if (_inputChannelCount > 4) _inputChannelCount = 4;
 
     AudioComponentDescription desc = {
         kAudioUnitType_Output, kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0
@@ -177,18 +195,20 @@ static OSStatus RenderCallback(void *inRefCon,
     AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof(one));
     AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &one, sizeof(one));
 
-    AudioStreamBasicDescription fmt = {0};
-    fmt.mSampleRate = _fs;
-    fmt.mFormatID = kAudioFormatLinearPCM;
-    fmt.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
-    fmt.mFramesPerPacket = 1;
-    fmt.mChannelsPerFrame = 2;
-    fmt.mBitsPerChannel = 32;
-    fmt.mBytesPerFrame = 4;
-    fmt.mBytesPerPacket = 4;
+    AudioStreamBasicDescription inputFormat = {0};
+    inputFormat.mSampleRate = _fs;
+    inputFormat.mFormatID = kAudioFormatLinearPCM;
+    inputFormat.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
+    inputFormat.mFramesPerPacket = 1;
+    inputFormat.mChannelsPerFrame = (UInt32)_inputChannelCount;
+    inputFormat.mBitsPerChannel = 32;
+    inputFormat.mBytesPerFrame = 4;
+    inputFormat.mBytesPerPacket = 4;
 
-    AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &fmt, sizeof(fmt));
-    AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &fmt, sizeof(fmt));
+    AudioStreamBasicDescription outputFormat = inputFormat;
+    outputFormat.mChannelsPerFrame = 2;
+    AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &inputFormat, sizeof(inputFormat));
+    AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &outputFormat, sizeof(outputFormat));
 
     AURenderCallbackStruct cb = { RenderCallback, (__bridge void *)self };
     AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof(cb));
@@ -210,20 +230,30 @@ static OSStatus RenderCallback(void *inRefCon,
              actionFlags:(AudioUnitRenderActionFlags *)flags
                timeStamp:(const AudioTimeStamp *)ts
                   output:(AudioBufferList *)ioData {
-    float inL[1024], inR[1024];
+    float input[4][1024] = {};
     if (frames > 1024) frames = 1024;
 
-    AudioBufferList inList;
-    inList.mNumberBuffers = 2;
-    inList.mBuffers[0] = {1, static_cast<UInt32>(frames * sizeof(float)), inL};
-    inList.mBuffers[1] = {1, static_cast<UInt32>(frames * sizeof(float)), inR};
-
-
-    OSStatus status = AudioUnitRender(_rioUnit, flags, ts, 1, frames, &inList);
-    if (status != noErr) {
-        memset(inL, 0, frames * sizeof(float));
-        memset(inR, 0, frames * sizeof(float));
+    // Reservar el número real de buffers solicitado a AVAudioSession.
+    // La estructura tiene espacio físico para los cuatro canales posibles.
+    struct FourInputBuffers {
+        UInt32 mNumberBuffers;
+        AudioBuffer mBuffers[4];
+    } inList = {};
+    UInt32 capturedChannels = (UInt32)std::max<NSInteger>(1, std::min<NSInteger>(4, _inputChannelCount));
+    inList.mNumberBuffers = capturedChannels;
+    for (UInt32 channel = 0; channel < capturedChannels; ++channel) {
+        inList.mBuffers[channel].mNumberChannels = 1;
+        inList.mBuffers[channel].mDataByteSize = static_cast<UInt32>(frames * sizeof(float));
+        inList.mBuffers[channel].mData = input[channel];
     }
+
+    OSStatus status = AudioUnitRender(_rioUnit, flags, ts, 1, frames,
+                                      reinterpret_cast<AudioBufferList *>(&inList));
+    if (status != noErr) {
+        memset(input, 0, sizeof(input));
+    }
+    const float *inL = input[0];
+    const float *inR = (capturedChannels > 1) ? input[1] : input[0];
 
     float *out1 = (float *)ioData->mBuffers[0].mData;
     float *out2 = (float *)ioData->mBuffers[1].mData;
@@ -251,12 +281,37 @@ static OSStatus RenderCallback(void *inRefCon,
         float chPeak = 0.0f;
 
         for (UInt32 n = 0; n < frames; ++n) {
-            float x = (c == 0) ? inL[n] : (c == 1) ? inR[n] : 0.5f * (inL[n] + inR[n]);
-
-            for (int b = 0; b < kNumEQBands; ++b) {
-                x = ch.eq[b].process(x);
+            // En interfaces de 4 canales: MIC/LINE 1, MIC/LINE 2, AUX RCA L, AUX RCA R.
+            // En interfaces estéreo, el tercer strip solo puede recibir la suma L+R.
+            float x;
+            if (c == 0) x = input[0][n];
+            else if (c == 1) x = (capturedChannels > 1) ? input[1][n] : 0.0f;
+            else if (capturedChannels >= 4) {
+                // RCA estéreo dedicado: se selecciona L, R o la suma mono L+R.
+                int rcaMode = _channels[2].rcaSelection.load();
+                if (rcaMode == RCAInputLeft) x = input[2][n];
+                else if (rcaMode == RCAInputRight) x = input[3][n];
+                else x = 0.5f * (input[2][n] + input[3][n]);
+            } else if (capturedChannels == 3) {
+                // La interfaz expone un solo canal RCA: no existe separación L/R.
+                x = input[2][n];
+            } else {
+                // Fallback de captura estéreo de 2 canales. L/R se pueden elegir,
+                // pero la separación física de MIC/AUDIO/RCA depende del driver.
+                int rcaMode = _channels[2].rcaSelection.load();
+                if (rcaMode == RCAInputLeft) x = inL[n];
+                else if (rcaMode == RCAInputRight) x = inR[n];
+                else x = 0.5f * (inL[n] + inR[n]);
             }
-            x = ch.reverb.process(x, _fs, mix, decay);
+
+            if (ch.eqEnabled.load()) {
+                for (int b = 0; b < kNumEQBands; ++b) {
+                    x = ch.eq[b].process(x);
+                }
+            }
+            if (ch.revEnabled.load()) {
+                x = ch.reverb.process(x, _fs, mix, decay);
+            }
 
             ch.smoothGain += smoothCoeff * (targetGain - ch.smoothGain);
             x *= ch.smoothGain;
@@ -300,11 +355,17 @@ static OSStatus RenderCallback(void *inRefCon,
 - (float)channelFaderDB:(NSInteger)ch { return _channels[ch].faderDB.load(); }
 - (void)setChannel:(NSInteger)ch route:(OutputRoute)route { _channels[ch].route.store(route); }
 - (OutputRoute)channelRoute:(NSInteger)ch { return (OutputRoute)_channels[ch].route.load(); }
+- (void)setRCAInputSelection:(RCAInputSelection)selection { _channels[2].rcaSelection.store(selection); }
+- (RCAInputSelection)rcaInputSelection { return (RCAInputSelection)_channels[2].rcaSelection.load(); }
 - (void)setChannel:(NSInteger)ch eqBand:(NSInteger)band gainDB:(float)db {
     _channels[ch].eqDB[band].store(db);
     _channels[ch].eqDirty.store(true);
 }
 - (float)channel:(NSInteger)ch eqBandGainDB:(NSInteger)band { return _channels[ch].eqDB[band].load(); }
+- (void)setChannel:(NSInteger)ch eqEnabled:(BOOL)enabled { _channels[ch].eqEnabled.store(enabled); }
+- (BOOL)channelEQEnabled:(NSInteger)ch { return _channels[ch].eqEnabled.load(); }
+- (void)setChannel:(NSInteger)ch reverbEnabled:(BOOL)enabled { _channels[ch].revEnabled.store(enabled); }
+- (BOOL)channelReverbEnabled:(NSInteger)ch { return _channels[ch].revEnabled.load(); }
 - (void)setChannel:(NSInteger)ch reverbStyle:(ReverbStyle)style {
     _channels[ch].revStyle.store(style);
     _channels[ch].revDirty.store(true);
@@ -340,7 +401,10 @@ static OSStatus RenderCallback(void *inRefCon,
         [ud setBool:_channels[c].enabled.load() forKey:[NSString stringWithFormat:@"ch%d_on", c]];
         [ud setFloat:_channels[c].faderDB.load() forKey:[NSString stringWithFormat:@"ch%d_fader", c]];
         [ud setInteger:_channels[c].route.load() forKey:[NSString stringWithFormat:@"ch%d_route", c]];
+        if (c == 2) [ud setInteger:_channels[c].rcaSelection.load() forKey:@"rca_input_selection"];
         [ud setInteger:_channels[c].revStyle.load() forKey:[NSString stringWithFormat:@"ch%d_rev_style", c]];
+        [ud setBool:_channels[c].eqEnabled.load() forKey:[NSString stringWithFormat:@"ch%d_eq_on", c]];
+        [ud setBool:_channels[c].revEnabled.load() forKey:[NSString stringWithFormat:@"ch%d_rev_on", c]];
         [ud setFloat:_channels[c].revMix.load() forKey:[NSString stringWithFormat:@"ch%d_rev_mix", c]];
         [ud setFloat:_channels[c].revPresenceDB.load() forKey:[NSString stringWithFormat:@"ch%d_rev_pres", c]];
         [ud setFloat:_channels[c].revDecaySec.load() forKey:[NSString stringWithFormat:@"ch%d_rev_dec", c]];
@@ -363,7 +427,12 @@ static OSStatus RenderCallback(void *inRefCon,
         _channels[c].enabled.store([ud boolForKey:[NSString stringWithFormat:@"ch%d_on", c]]);
         _channels[c].faderDB.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_fader", c]]);
         _channels[c].route.store((int)[ud integerForKey:[NSString stringWithFormat:@"ch%d_route", c]]);
+        if (c == 2 && [ud objectForKey:@"rca_input_selection"]) _channels[c].rcaSelection.store((int)[ud integerForKey:@"rca_input_selection"]);
         _channels[c].revStyle.store((int)[ud integerForKey:[NSString stringWithFormat:@"ch%d_rev_style", c]]);
+        NSString *eqOnKey = [NSString stringWithFormat:@"ch%d_eq_on", c];
+        NSString *revOnKey = [NSString stringWithFormat:@"ch%d_rev_on", c];
+        if ([ud objectForKey:eqOnKey]) _channels[c].eqEnabled.store([ud boolForKey:eqOnKey]);
+        if ([ud objectForKey:revOnKey]) _channels[c].revEnabled.store([ud boolForKey:revOnKey]);
         _channels[c].revMix.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_mix", c]]);
         _channels[c].revPresenceDB.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_pres", c]]);
         _channels[c].revDecaySec.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_dec", c]]);
