@@ -421,10 +421,10 @@
     NSArray *names = @[@"Plano", @"Voz masculina", @"Voz femenina", @"Cálido", @"Música"];
     NSArray *values = @[
         @[@0,@0,@0,@0,@0,@0,@0,@0,@0,@0],
-        @[@2,@3,@2,@0,-2,-1,2,3,2,0],
-        @[@0,1,1,-1,-2,0,2,3,3,1],
-        @[@2,2,1,1,0,-1,-1,0,1,0],
-        @[@1,1,0,-1,0,1,1,1,0,0]
+        @[@2,@3,@2,@0,@(-2),@(-1),@2,@3,@2,@0],
+        @[@0,@1,@1,@(-1),@(-2),@0,@2,@3,@3,@1],
+        @[@2,@2,@1,@1,@0,@(-1),@(-1),@0,@1,@0],
+        @[@1,@1,@0,@(-1),@0,@1,@1,@1,@0,@0]
     ];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Preset de ecualización" message:@"Se aplicará únicamente al canal activo." preferredStyle:UIAlertControllerStyleActionSheet];
     for (NSUInteger i = 0; i < names.count; i++) {
