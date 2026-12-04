@@ -333,6 +333,17 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 }
 
 
+
+- (void)showRecordingAlertWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"ACEPTAR"
+                                              style:UIAlertActionStyleDefault
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 #pragma mark - Grabación MP3 máster
 
 - (void)toggleRecording {
@@ -346,10 +357,8 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     }
     NSError *error = nil;
     if (![self.engine startRecording:&error]) {
-        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No se pudo grabar"
-            message:(error.localizedDescription ?: @"Comprueba el espacio disponible.")
-            delegate:nil cancelButtonTitle:@"ACEPTAR" otherButtonTitles:nil];
-        [alert show];
+        [self showRecordingAlertWithTitle:@"No se pudo grabar"
+                                  message:(error.localizedDescription ?: @"Comprueba el espacio disponible.")];
         return;
     }
     self.recordButton.backgroundColor = [UIColor colorWithRed:0.92 green:0.08 blue:0.10 alpha:1.0];
@@ -367,17 +376,13 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         self.recordStatusLabel.text = @"MP3 256 KBPS GUARDADO";
         self.recordStatusLabel.textColor = [UIColor colorWithRed:0.25 green:0.9 blue:0.45 alpha:1.0];
         NSString *name = path.lastPathComponent;
-        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Grabación lista"
-            message:[NSString stringWithFormat:@"%@\\nCarpeta: Grabaciones LiveMixer", name]
-            delegate:nil cancelButtonTitle:@"ACEPTAR" otherButtonTitles:nil];
-        [alert show];
+        [self showRecordingAlertWithTitle:@"Grabación lista"
+                                  message:[NSString stringWithFormat:@"%@\\nCarpeta: Grabaciones LiveMixer", name]];
     } else {
         self.recordStatusLabel.text = @"ERROR AL CONVERTIR A MP3";
         self.recordStatusLabel.textColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.30 alpha:1.0];
-        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Error de grabación"
-            message:(note.userInfo[@"error"] ?: @"No se pudo crear el MP3.")
-            delegate:nil cancelButtonTitle:@"ACEPTAR" otherButtonTitles:nil];
-        [alert show];
+        [self showRecordingAlertWithTitle:@"Error de grabación"
+                                  message:(note.userInfo[@"error"] ?: @"No se pudo crear el MP3.")];
     }
 }
 
