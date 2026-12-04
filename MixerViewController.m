@@ -219,14 +219,15 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             self.recordButton.frame = CGRectMake(10, 278, 66, 76);
             self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
             self.recordButton.layer.cornerRadius = 8.0;
-            [self.recordButton setTitle:@"● REC\\nMP3 256" forState:UIControlStateNormal];
+            [self.recordButton setTitle:@"● REC\nMP3 256" forState:UIControlStateNormal];
             self.recordButton.titleLabel.numberOfLines = 2;
             self.recordButton.titleLabel.textAlignment = NSTextAlignmentCenter;
             self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:12];
             [self.recordButton addTarget:self action:@selector(toggleRecording) forControlEvents:UIControlEventTouchUpInside];
             [col addSubview:self.recordButton];
 
-            self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 228, colW - 28, 34)];
+            self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 360, 70, 58)];
+            self.recordStatusLabel.numberOfLines = 3;
             self.recordStatusLabel.text = @"LISTO • ESTÉREO";
             self.recordStatusLabel.font = [UIFont boldSystemFontOfSize:10];
             self.recordStatusLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
