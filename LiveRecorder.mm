@@ -18,6 +18,7 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
     std::atomic<uint64_t> _readFrame;
     std::atomic<bool> _active;
     std::atomic<bool> _workerStarted;
+    std::atomic<uint32_t> _activeAppenders;
     double _sampleRate;
     NSString *_pcmPath;
     NSString *_mp3Path;
@@ -31,6 +32,7 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
         _readFrame.store(0);
         _active.store(false);
         _workerStarted.store(false);
+        _activeAppenders.store(0);
     }
     return self;
 }
@@ -80,7 +82,12 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
 }
 
 - (void)appendLeft:(const float *)left right:(const float *)right frames:(UInt32)frames {
-    if (!_active.load(std::memory_order_relaxed) || !left || !right) return;
+    if (!left || !right || !_active.load(std::memory_order_acquire)) return;
+    _activeAppenders.fetch_add(1, std::memory_order_acq_rel);
+    if (!_active.load(std::memory_order_acquire)) {
+        _activeAppenders.fetch_sub(1, std::memory_order_release);
+        return;
+    }
     uint64_t w = _writeFrame.load(std::memory_order_relaxed);
     uint64_t r = _readFrame.load(std::memory_order_acquire);
     for (UInt32 i = 0; i < frames; ++i) {
@@ -91,6 +98,7 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
         ++w;
     }
     _writeFrame.store(w, std::memory_order_release);
+    _activeAppenders.fetch_sub(1, std::memory_order_release);
 }
 
 - (void)writerThread {
@@ -115,7 +123,7 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
                 }
                 if (_pcmFile) fwrite(block, sizeof(short) * 2, count, _pcmFile);
                 _readFrame.store(r + count, std::memory_order_release);
-            } else if (!_active.load(std::memory_order_acquire)) {
+            } else if (!_active.load(std::memory_order_acquire) && _activeAppenders.load(std::memory_order_acquire) == 0) {
                 break;
             } else {
                 usleep(5000);
