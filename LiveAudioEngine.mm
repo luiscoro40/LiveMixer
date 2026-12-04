@@ -1,118 +1,37 @@
 #import "LiveAudioEngine.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioUnit/AudioUnit.h>
-#include <atomic>
-#include <cmath>
-#include <array>
-#include <algorithm>
+#import <AudioToolbox/AudioToolbox.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include "LiveDSP.h"
 
-static constexpr int kNumChannels = 3;
-static constexpr int kNumEQBands = 10;
-static constexpr std::array<float, kNumEQBands> kEQFreqs = {
-    31.5f, 63.0f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f
-};
+using namespace LiveDSP;
 
-struct Biquad {
-    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-    float z1 = 0, z2 = 0;
+// El orden de los estilos del motor debe coincidir con el enum público.
+static_assert((int)ReverbStyleRoom == StyleRoom && (int)ReverbStyleHall == StyleHall &&
+              (int)ReverbStylePlate == StylePlate && (int)ReverbStyleVocal == StyleVocal &&
+              (int)ReverbStyleGranHall == StyleGranHall && (int)ReverbStyleConcert == StyleConcert,
+              "ReverbStyle no coincide con LiveDSP");
 
-    void setPeaking(float fs, float f0, float q, float gainDB) noexcept {
-        float A = std::pow(10.0f, gainDB / 40.0f);
-        float w0 = 2.0f * 3.14159265f * f0 / fs;
-        float alpha = std::sin(w0) / (2.0f * q);
-        float cosw0 = std::cos(w0);
-        float a0 = 1.0f + alpha / A;
-        b0 = (1.0f + alpha * A) / a0;
-        b1 = (-2.0f * cosw0) / a0;
-        b2 = (1.0f - alpha * A) / a0;
-        a1 = (-2.0f * cosw0) / a0;
-        a2 = (1.0f - alpha / A) / a0;
-    }
+#define CH_OK(ch) ((ch) >= 0 && (ch) < kNumChannels)
 
-    void setHighShelf(float fs, float f0, float gainDB) noexcept {
-        float A = std::pow(10.0f, gainDB / 40.0f);
-        float w0 = 2.0f * 3.14159265f * f0 / fs;
-        float alpha = std::sin(w0) / 2.0f * std::sqrt(2.0f);
-        float cosw0 = std::cos(w0);
-        float sqA = std::sqrt(A);
-        float a0 = (A + 1.0f) - (A - 1.0f) * cosw0 + 2.0f * sqA * alpha;
-        b0 = (A * ((A + 1.0f) + (A - 1.0f) * cosw0 + 2.0f * sqA * alpha)) / a0;
-        b1 = (-2.0f * A * ((A - 1.0f) + (A + 1.0f) * cosw0)) / a0;
-        b2 = (A * ((A + 1.0f) + (A - 1.0f) * cosw0 - 2.0f * sqA * alpha)) / a0;
-        a1 = (2.0f * ((A - 1.0f) - (A + 1.0f) * cosw0)) / a0;
-        a2 = ((A + 1.0f) - (A - 1.0f) * cosw0 - 2.0f * sqA * alpha) / a0;
-    }
+static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-    inline float process(float x) noexcept {
-        float y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
-    }
-};
-
-struct MonoReverb {
-    static constexpr int kNumCombs = 4;
-    static constexpr int kMaxDelay = 4096;
-    float combBuffers[kNumCombs][kMaxDelay]{};
-    int combLengths[kNumCombs] = {1116, 1356, 1557, 1791};
-    int combPos[kNumCombs]{};
-    float combFilterStore[kNumCombs]{};
-    Biquad presenceFilter;
-
-    void setStyle(int style) noexcept {
-        switch (style) {
-            case 0: combLengths[0]=743;  combLengths[1]=887;  combLengths[2]=1013; combLengths[3]=1151; break;
-            case 1: combLengths[0]=1557; combLengths[1]=1879; combLengths[2]=2143; combLengths[3]=2473; break;
-            case 2: combLengths[0]=1116; combLengths[1]=1356; combLengths[2]=1617; combLengths[3]=1913; break;
-            case 3: combLengths[0]=937;  combLengths[1]=1181; combLengths[2]=1429; combLengths[3]=1699; break;
-            case 4: combLengths[0]=2101; combLengths[1]=2371; combLengths[2]=2683; combLengths[3]=3011; break;
-            case 5: combLengths[0]=2731; combLengths[1]=3001; combLengths[2]=3301; combLengths[3]=3571; break;
-            default:combLengths[0]=937;  combLengths[1]=1181; combLengths[2]=1429; combLengths[3]=1699; break;
-        }
-    }
-
-    inline float process(float input, float fs, float mix, float decaySec, float damp = 0.25f) noexcept {
-        if (mix <= 0.001f) return input;
-        float wet = 0.0f;
-        for (int i = 0; i < kNumCombs; ++i) {
-            int len = combLengths[i];
-            int pos = combPos[i];
-            float out = combBuffers[i][pos];
-            combFilterStore[i] = out * (1.0f - damp) + combFilterStore[i] * damp;
-            float fb = std::pow(10.0f, (-3.0f * len) / (std::max(0.2f, decaySec) * fs));
-            fb = std::min(0.95f, fb);
-            combBuffers[i][pos] = input + combFilterStore[i] * fb;
-            combPos[i] = (pos + 1) % len;
-            wet += out;
-        }
-        wet = presenceFilter.process(wet * 0.25f);
-        return input * (1.0f - mix) + wet * mix;
-    }
-};
-
-struct ChannelDSP {
-    std::atomic<bool> enabled{true};
-    std::atomic<float> faderDB{0.0f};
-    std::atomic<int> route{OutputRouteBoth};
-    std::atomic<int> rcaSelection{RCAInputBothMono};
-    std::atomic<float> eqDB[kNumEQBands];
-    std::atomic<bool> eqDirty{true};
-    std::atomic<bool> eqEnabled{true};
-
-    std::atomic<int> revStyle{ReverbStyleVocal};
-    std::atomic<bool> revEnabled{false};
-    std::atomic<float> revMix{0.0f};
-    std::atomic<float> revPresenceDB{0.0f};
-    std::atomic<float> revDecaySec{1.4f};
-    std::atomic<bool> revDirty{true};
-
-    std::atomic<float> peak{0.0f};
-
-    float smoothGain = 1.0f;
-    Biquad eq[kNumEQBands];
-    MonoReverb reverb;
-};
+static AudioStreamBasicDescription MakeFloatFormat(Float64 fs, UInt32 channels) {
+    AudioStreamBasicDescription fmt;
+    memset(&fmt, 0, sizeof(fmt));
+    fmt.mSampleRate = fs;
+    fmt.mFormatID = kAudioFormatLinearPCM;
+    fmt.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
+    fmt.mFramesPerPacket = 1;
+    fmt.mChannelsPerFrame = channels;
+    fmt.mBitsPerChannel = 32;
+    fmt.mBytesPerFrame = 4;
+    fmt.mBytesPerPacket = 4;
+    return fmt;
+}
 
 @implementation LiveAudioEngine {
     AudioUnit _rioUnit;
@@ -122,14 +41,16 @@ struct ChannelDSP {
     std::atomic<bool> _masterEQDirty;
     std::atomic<float> _masterPeak;
     float _masterSmoothGain;
-    Biquad _masterEQ[3];
+    Biquad _masterEQ[2][3];          // [salida 1 / salida 2][graves, medios, agudos]
     float _fs;
-    NSInteger _inputChannelCount;
-}
+    BOOL _running;
+    UInt32 _inChannels;              // canales reales de entrada que entrega el hardware (1 o 2)
 
-static inline float dbToLinear(float db) noexcept {
-    if (db <= -60.0f) return 0.0f;
-    return std::pow(10.0f, db / 20.0f);
+    // Buffers reservados una sola vez (nunca en el hilo de audio)
+    AudioBufferList *_inList;        // lista con espacio real para 2 AudioBuffer
+    float *_inBuf[2];                // entrada L / R
+    float *_auxBuf;                  // canal 3: auxiliar / RCA (propio, no comparte memoria)
+    float *_chBuf;                   // salida temporal de cada canal
 }
 
 static OSStatus RenderCallback(void *inRefCon,
@@ -145,16 +66,48 @@ static OSStatus RenderCallback(void *inRefCon,
 - (instancetype)init {
     if (self = [super init]) {
         _fs = 44100.0f;
+        _inChannels = 2;
+        _running = NO;
+        _rioUnit = NULL;
         _masterFaderDB.store(0.0f);
         _masterSmoothGain = 1.0f;
         _masterEQDirty.store(true);
+        _masterPeak.store(0.0f);
         for (int b = 0; b < 3; ++b) _masterEQDB[b].store(0.0f);
         for (int c = 0; c < kNumChannels; ++c) {
             for (int b = 0; b < kNumEQBands; ++b) _channels[c].eqDB[b].store(0.0f);
         }
+
+        // --- Reserva de memoria correcta ---
+        // AudioBufferList solo trae UN AudioBuffer dentro de la estructura. Para dos buffers hay
+        // que reservar offsetof(mBuffers) + 2 * sizeof(AudioBuffer). Antes se reservaba uno solo
+        // y se escribía un segundo: escritura fuera de memoria (corrupción y distorsión).
+        size_t listSize = offsetof(AudioBufferList, mBuffers) + 2 * sizeof(AudioBuffer);
+        _inList = (AudioBufferList *)calloc(1, listSize);
+        _inBuf[0] = (float *)calloc(kMaxFrames, sizeof(float));
+        _inBuf[1] = (float *)calloc(kMaxFrames, sizeof(float));
+        _auxBuf   = (float *)calloc(kMaxFrames, sizeof(float));
+        _chBuf    = (float *)calloc(kMaxFrames, sizeof(float));
+
         [self loadSavedState];
+
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(handleInterruption:)
+                   name:AVAudioSessionInterruptionNotification object:nil];
+        [nc addObserver:self selector:@selector(handleRouteChange:)
+                   name:AVAudioSessionRouteChangeNotification object:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self stopEngine];
+    free(_inList);
+    free(_inBuf[0]);
+    free(_inBuf[1]);
+    free(_auxBuf);
+    free(_chBuf);
 }
 
 - (BOOL)isHardwareConnected {
@@ -163,159 +116,125 @@ static OSStatus RenderCallback(void *inRefCon,
 }
 
 - (double)sampleRate { return _fs; }
-- (NSInteger)inputChannelCount { return _inputChannelCount; }
+
+- (NSString *)routeDescription {
+    AVAudioSessionRouteDescription *route = [[AVAudioSession sharedInstance] currentRoute];
+    AVAudioSessionPortDescription *inPort  = route.inputs.firstObject;
+    AVAudioSessionPortDescription *outPort = route.outputs.firstObject;
+    NSString *inName  = inPort.portName  ?: @"sin entrada";
+    NSString *outName = outPort.portName ?: @"sin salida";
+    return [NSString stringWithFormat:@"%@ → %@ • %.1f kHz", inName, outName, _fs / 1000.0];
+}
+
+#pragma mark - Sesión de audio y arranque
+
+- (void)handleInterruption:(NSNotification *)note {
+    NSInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] integerValue];
+    if (type != AVAudioSessionInterruptionTypeEnded) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self->_running) return;
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        [self stopEngine];
+        [self startEngine];
+    });
+}
+
+- (void)handleRouteChange:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self->_running) return;
+        float newFs = (float)[AVAudioSession sharedInstance].sampleRate;
+        if (fabsf(newFs - self->_fs) > 1.0f) {
+            [self stopEngine];
+            [self startEngine];
+        }
+    });
+}
 
 - (BOOL)startEngine {
-    [self stopEngine];
+    if (_rioUnit != NULL) return YES;   // ya estaba iniciado
+    if (!_inList || !_inBuf[0] || !_inBuf[1] || !_auxBuf || !_chBuf) return NO;
 
     AVAudioSession *session = [AVAudioSession sharedInstance];
     NSError *err = nil;
-
-    // Mantener el comportamiento compatible con iOS 9 y el driver iS202.
-    // No confiar exclusivamente en maximumInputNumberOfChannels: algunos
-    // drivers antiguos reportan 0 aunque RemoteIO sí pueda capturar audio.
     [session setCategory:AVAudioSessionCategoryPlayAndRecord
              withOptions:AVAudioSessionCategoryOptionMixWithOthers
                    error:&err];
-    err = nil;
+    // Modo "measurement": desactiva el procesado automático del sistema en la entrada.
+    [session setMode:AVAudioSessionModeMeasurement error:&err];
     [session setPreferredSampleRate:44100.0 error:&err];
-    err = nil;
     [session setPreferredIOBufferDuration:256.0 / 44100.0 error:&err];
-
-    NSInteger maxInputChannels = (NSInteger)session.maximumInputNumberOfChannels;
-    if (maxInputChannels < 1) maxInputChannels = 2;
-
-    NSError *channelRequestError = nil;
-    BOOL requestedFour = [session setPreferredInputNumberOfChannels:4 error:&channelRequestError];
-    if (!requestedFour) {
-        NSInteger fallbackRequest = MIN((NSInteger)4, maxInputChannels);
-        NSError *fallbackError = nil;
-        [session setPreferredInputNumberOfChannels:fallbackRequest error:&fallbackError];
-        if (fallbackError) NSLog(@"LiveMixer: no se pudo fijar cantidad de entradas: %@", fallbackError);
-    }
-
-    err = nil;
     [session setActive:YES error:&err];
-    if (err) NSLog(@"LiveMixer: error activando AVAudioSession: %@", err);
-
     _fs = (float)session.sampleRate;
-    _inputChannelCount = (NSInteger)session.inputNumberOfChannels;
-    if (_inputChannelCount < 1) _inputChannelCount = MIN((NSInteger)2, maxInputChannels);
-    if (_inputChannelCount < 1) _inputChannelCount = 2;
-    if (_inputChannelCount > 4) _inputChannelCount = 4;
-
-    NSLog(@"LiveMixer: sesión compatible; max=%ld actual=%ld preferred4=%@ route=%@",
-          (long)maxInputChannels, (long)_inputChannelCount,
-          requestedFour ? @"YES" : @"NO", session.currentRoute.inputs);
+    if (_fs < 8000.0f) _fs = 44100.0f;
 
     AudioComponentDescription desc = {
         kAudioUnitType_Output, kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0
     };
     AudioComponent comp = AudioComponentFindNext(NULL, &desc);
-    if (!comp) {
-        NSLog(@"LiveMixer: no se encontró RemoteIO");
-        return NO;
-    }
-
-    OSStatus status = AudioComponentInstanceNew(comp, &_rioUnit);
-    if (status != noErr || !_rioUnit) {
-        NSLog(@"LiveMixer: AudioComponentInstanceNew falló: %d", (int)status);
+    if (comp == NULL) return NO;
+    if (AudioComponentInstanceNew(comp, &_rioUnit) != noErr || _rioUnit == NULL) {
         _rioUnit = NULL;
         return NO;
     }
 
     UInt32 one = 1;
-    status = AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO,
-                                  kAudioUnitScope_Input, 1, &one, sizeof(one));
-    if (status != noErr) {
-        NSLog(@"LiveMixer: no se pudo habilitar entrada RemoteIO: %d", (int)status);
-        [self stopEngine];
-        return NO;
-    }
-    status = AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO,
-                                  kAudioUnitScope_Output, 0, &one, sizeof(one));
-    if (status != noErr) {
-        NSLog(@"LiveMixer: no se pudo habilitar salida RemoteIO: %d", (int)status);
-        [self stopEngine];
-        return NO;
-    }
+    AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof(one));
+    AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &one, sizeof(one));
 
-    AudioStreamBasicDescription inputFormat = {0};
-    inputFormat.mSampleRate = _fs;
-    inputFormat.mFormatID = kAudioFormatLinearPCM;
-    inputFormat.mFormatFlags = kAudioFormatFlagIsFloat |
-                               kAudioFormatFlagIsPacked |
-                               kAudioFormatFlagIsNonInterleaved;
-    inputFormat.mFramesPerPacket = 1;
-    inputFormat.mChannelsPerFrame = (UInt32)_inputChannelCount;
-    inputFormat.mBitsPerChannel = 32;
-    inputFormat.mBytesPerFrame = 4;
-    inputFormat.mBytesPerPacket = 4;
+    // iOS puede pedir bloques de hasta 4096 frames (p. ej. con la pantalla bloqueada).
+    UInt32 maxFrames = (UInt32)kMaxFrames;
+    AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_MaximumFramesPerSlice,
+                         kAudioUnitScope_Global, 0, &maxFrames, sizeof(maxFrames));
 
-    AudioStreamBasicDescription outputFormat = inputFormat;
-    outputFormat.mChannelsPerFrame = 2;
-
-    OSStatus inputFormatStatus = AudioUnitSetProperty(
-        _rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1,
-        &inputFormat, sizeof(inputFormat));
-
-    // Compatibilidad: si el driver rechaza el formato multicanal, volver a
-    // dos canales de micrófono en vez de dejar toda la mesa sin audio.
-    if (inputFormatStatus != noErr && _inputChannelCount > 2) {
-        _inputChannelCount = 2;
-        inputFormat.mChannelsPerFrame = 2;
-        inputFormatStatus = AudioUnitSetProperty(
-            _rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1,
-            &inputFormat, sizeof(inputFormat));
+    // Entrada: se intenta estéreo y, si el hardware solo ofrece 1 canal, se usa mono.
+    _inChannels = 2;
+    AudioStreamBasicDescription inFmt = MakeFloatFormat(_fs, 2);
+    OSStatus st = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
+                                       kAudioUnitScope_Output, 1, &inFmt, sizeof(inFmt));
+    if (st != noErr) {
+        _inChannels = 1;
+        inFmt = MakeFloatFormat(_fs, 1);
+        st = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
+                                  kAudioUnitScope_Output, 1, &inFmt, sizeof(inFmt));
     }
 
-    OSStatus outputFormatStatus = AudioUnitSetProperty(
-        _rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
-        &outputFormat, sizeof(outputFormat));
-
-    if (inputFormatStatus != noErr || outputFormatStatus != noErr) {
-        NSLog(@"LiveMixer: formato RemoteIO rechazado; input=%d output=%d",
-              (int)inputFormatStatus, (int)outputFormatStatus);
-        [self stopEngine];
-        return NO;
-    }
-
-    AudioStreamBasicDescription negotiatedInput = {0};
-    UInt32 negotiatedSize = sizeof(negotiatedInput);
-    status = AudioUnitGetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
-                                  kAudioUnitScope_Output, 1,
-                                  &negotiatedInput, &negotiatedSize);
-    if (status == noErr && negotiatedInput.mChannelsPerFrame > 0) {
-        _inputChannelCount = MIN((NSInteger)4, (NSInteger)negotiatedInput.mChannelsPerFrame);
-    }
-    NSLog(@"LiveMixer: RemoteIO captura %ld canales; flags=0x%08x",
-          (long)_inputChannelCount, (unsigned int)negotiatedInput.mFormatFlags);
+    // Salida: dos canales (salida 1 y salida 2)
+    AudioStreamBasicDescription outFmt = MakeFloatFormat(_fs, 2);
+    OSStatus st2 = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
+                                        kAudioUnitScope_Input, 0, &outFmt, sizeof(outFmt));
 
     AURenderCallbackStruct cb = { RenderCallback, (__bridge void *)self };
-    status = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_SetRenderCallback,
-                                  kAudioUnitScope_Input, 0, &cb, sizeof(cb));
-    if (status != noErr) {
-        NSLog(@"LiveMixer: no se pudo instalar callback: %d", (int)status);
-        [self stopEngine];
+    OSStatus st3 = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_SetRenderCallback,
+                                        kAudioUnitScope_Input, 0, &cb, sizeof(cb));
+
+    if (st != noErr || st2 != noErr || st3 != noErr || AudioUnitInitialize(_rioUnit) != noErr) {
+        AudioComponentInstanceDispose(_rioUnit);
+        _rioUnit = NULL;
         return NO;
     }
 
-    status = AudioUnitInitialize(_rioUnit);
-    if (status != noErr) {
-        NSLog(@"LiveMixer: AudioUnitInitialize falló: %d", (int)status);
-        [self stopEngine];
-        return NO;
+    // Los coeficientes dependen de la frecuencia de muestreo: se recalculan y se limpia el estado.
+    for (int c = 0; c < kNumChannels; ++c) {
+        _channels[c].resetState();
+        _channels[c].eqSmooth = _channels[c].eqOn.load() ? 1.0f : 0.0f;   // arranca en el estado guardado
+        _channels[c].markAllDirty();
     }
+    for (int s = 0; s < 2; ++s) for (int b = 0; b < 3; ++b) _masterEQ[s][b].reset();
+    _masterEQDirty.store(true);
+    _masterSmoothGain = 0.0f;
 
-    status = AudioOutputUnitStart(_rioUnit);
-    if (status != noErr) {
-        NSLog(@"LiveMixer: AudioOutputUnitStart falló: %d", (int)status);
-        [self stopEngine];
+    if (AudioOutputUnitStart(_rioUnit) != noErr) {
+        AudioUnitUninitialize(_rioUnit);
+        AudioComponentInstanceDispose(_rioUnit);
+        _rioUnit = NULL;
         return NO;
     }
+    _running = YES;
     return YES;
 }
+
 - (void)stopEngine {
+    _running = NO;
     if (_rioUnit) {
         AudioOutputUnitStop(_rioUnit);
         AudioUnitUninitialize(_rioUnit);
@@ -324,172 +243,222 @@ static OSStatus RenderCallback(void *inRefCon,
     }
 }
 
+#pragma mark - Procesado de audio (hilo de audio)
+
 - (OSStatus)renderFrames:(UInt32)frames
              actionFlags:(AudioUnitRenderActionFlags *)flags
                timeStamp:(const AudioTimeStamp *)ts
                   output:(AudioBufferList *)ioData {
-    float input[4][1024] = {};
-    if (frames > 1024) frames = 1024;
+    if (ioData == NULL || ioData->mNumberBuffers == 0) return noErr;
 
-    // Reservar el número real de buffers solicitado a AVAudioSession.
-    // La estructura tiene espacio físico para los cuatro canales posibles.
-    struct FourInputBuffers {
-        UInt32 mNumberBuffers;
-        AudioBuffer mBuffers[4];
-    } inList = {};
-    UInt32 capturedChannels = (UInt32)std::max<NSInteger>(1, std::min<NSInteger>(4, _inputChannelCount));
-    inList.mNumberBuffers = capturedChannels;
-    for (UInt32 channel = 0; channel < capturedChannels; ++channel) {
-        inList.mBuffers[channel].mNumberChannels = 1;
-        inList.mBuffers[channel].mDataByteSize = static_cast<UInt32>(frames * sizeof(float));
-        inList.mBuffers[channel].mData = input[channel];
-    }
-
-    OSStatus status = AudioUnitRender(_rioUnit, flags, ts, 1, frames,
-                                      reinterpret_cast<AudioBufferList *>(&inList));
-    if (status != noErr) {
-        static std::atomic<int> renderErrors(0);
-        int count = renderErrors.fetch_add(1);
-        if (count < 5) {
-            NSLog(@"LiveMixer: AudioUnitRender error=%d; buffers=%u channels=%u frames=%u",
-                  (int)status, (unsigned int)inList.mNumberBuffers,
-                  (unsigned int)capturedChannels, (unsigned int)frames);
-        }
-        memset(input, 0, sizeof(input));
-    }
     float *out1 = (float *)ioData->mBuffers[0].mData;
-    float *out2 = (float *)ioData->mBuffers[1].mData;
-    memset(out1, 0, frames * sizeof(float));
-    memset(out2, 0, frames * sizeof(float));
+    float *out2 = (ioData->mNumberBuffers > 1) ? (float *)ioData->mBuffers[1].mData : NULL;
+
+    // Bloque más grande de lo previsto: silencio seguro (antes se truncaba y quedaba basura).
+    if (frames > (UInt32)kMaxFrames || out1 == NULL || _rioUnit == NULL) {
+        for (UInt32 i = 0; i < ioData->mNumberBuffers; ++i) {
+            if (ioData->mBuffers[i].mData) memset(ioData->mBuffers[i].mData, 0, ioData->mBuffers[i].mDataByteSize);
+        }
+        return noErr;
+    }
+
+    const size_t bytes = (size_t)frames * sizeof(float);
+
+    // --- Entrada: lista con espacio real para los buffers que se declaran ---
+    const UInt32 nIn = _inChannels;
+    _inList->mNumberBuffers = nIn;
+    for (UInt32 i = 0; i < nIn; ++i) {
+        _inList->mBuffers[i].mNumberChannels = 1;
+        _inList->mBuffers[i].mDataByteSize = (UInt32)bytes;
+        _inList->mBuffers[i].mData = _inBuf[i];
+    }
+    OSStatus status = AudioUnitRender(_rioUnit, flags, ts, 1, frames, _inList);
+
+    const float *inL = _inBuf[0];
+    const float *inR = _inBuf[1];
+    if (status != noErr) {
+        memset(_inBuf[0], 0, bytes);
+        memset(_inBuf[1], 0, bytes);
+    } else {
+        if (_inList->mBuffers[0].mData) inL = (const float *)_inList->mBuffers[0].mData;
+        if (nIn > 1 && _inList->mBuffers[1].mData) inR = (const float *)_inList->mBuffers[1].mData;
+        else inR = inL;     // hardware mono: ambos canales reciben la misma señal
+    }
+
+    // Canal 3 (auxiliar / RCA): buffer propio con el promedio de L y R
+    for (UInt32 n = 0; n < frames; ++n) _auxBuf[n] = 0.5f * (inL[n] + inR[n]);
+
+    memset(out1, 0, bytes);
+    if (out2) memset(out2, 0, bytes);
 
     const float smoothCoeff = 1.0f - std::exp(-1.0f / (0.005f * _fs));
+    const float *sources[kNumChannels] = { inL, inR, _auxBuf };
 
     for (int c = 0; c < kNumChannels; ++c) {
         ChannelDSP &ch = _channels[c];
-        if (ch.eqDirty.exchange(false)) {
-            for (int b = 0; b < kNumEQBands; ++b) {
-                ch.eq[b].setPeaking(_fs, kEQFreqs[b], 1.414f, ch.eqDB[b].load());
-            }
-        }
-        if (ch.revDirty.exchange(false)) {
-            ch.reverb.setStyle(ch.revStyle.load());
-            ch.reverb.presenceFilter.setHighShelf(_fs, 4000.0f, ch.revPresenceDB.load());
-        }
+        ch.processBlock(sources[c], _chBuf, (int)frames, _fs, smoothCoeff);
 
-        float targetGain = ch.enabled.load() ? dbToLinear(ch.faderDB.load()) : 0.0f;
         int route = ch.route.load();
-        float mix = ch.revMix.load();
-        float decay = ch.revDecaySec.load();
-        float chPeak = 0.0f;
-
-        for (UInt32 n = 0; n < frames; ++n) {
-            // Mapeo estricto de entradas físicas. Nunca usar MIC 1/2 como RCA.
-            // Orden esperado en un driver de 4 canales: MIC1, MIC/LINE2, RCA-L, RCA-R.
-            float x = 0.0f;
-            if (c == 0) {
-                x = input[0][n];
-            } else if (c == 1) {
-                x = (capturedChannels > 1) ? input[1][n] : 0.0f;
-            } else if (c == 2 && capturedChannels >= 4) {
-                int rcaMode = _channels[2].rcaSelection.load();
-                if (rcaMode == RCAInputLeft) x = input[2][n];
-                else if (rcaMode == RCAInputRight) x = input[3][n];
-                else x = 0.5f * (input[2][n] + input[3][n]);
-            } else if (c == 2 && capturedChannels == 3) {
-                // El tercer canal discreto se trata como RCA mono. L/R no separables.
-                x = input[2][n];
-            } else {
-                // Con solo 1-2 canales reportados, RCA queda en silencio por seguridad.
-                // No se contamina con MIC 1/2 ni se simula independencia.
-                x = 0.0f;
-            }
-
-            if (ch.eqEnabled.load()) {
-                for (int b = 0; b < kNumEQBands; ++b) {
-                    x = ch.eq[b].process(x);
-                }
-            }
-            if (ch.revEnabled.load()) {
-                x = ch.reverb.process(x, _fs, mix, decay);
-            }
-
-            ch.smoothGain += smoothCoeff * (targetGain - ch.smoothGain);
-            x *= ch.smoothGain;
-
-            chPeak = std::max(chPeak, std::fabs(x));
-
-            if (route == OutputRoute1 || route == OutputRouteBoth) out1[n] += x;
-            if (route == OutputRoute2 || route == OutputRouteBoth) out2[n] += x;
+        if (route == OutputRoute1 || route == OutputRouteBoth) {
+            for (UInt32 n = 0; n < frames; ++n) out1[n] += _chBuf[n];
         }
-        ch.peak.store(chPeak);
+        if (out2 && (route == OutputRoute2 || route == OutputRouteBoth)) {
+            for (UInt32 n = 0; n < frames; ++n) out2[n] += _chBuf[n];
+        }
     }
 
+    // --- Máster: el EQ ahora se aplica a las DOS salidas (antes solo a la salida 1) ---
     if (_masterEQDirty.exchange(false)) {
-        _masterEQ[0].setPeaking(_fs, 80.0f, 0.9f, _masterEQDB[0].load());
-        _masterEQ[1].setPeaking(_fs, 1000.0f, 1.0f, _masterEQDB[1].load());
-        _masterEQ[2].setPeaking(_fs, 10000.0f, 0.9f, _masterEQDB[2].load());
+        for (int s = 0; s < 2; ++s) {
+            _masterEQ[s][0].setPeaking(_fs, 80.0f,    0.9f, _masterEQDB[0].load());
+            _masterEQ[s][1].setPeaking(_fs, 1000.0f,  1.0f, _masterEQDB[1].load());
+            _masterEQ[s][2].setPeaking(_fs, 10000.0f, 0.9f, _masterEQDB[2].load());
+        }
     }
 
-    float masterTarget = dbToLinear(_masterFaderDB.load());
+    const float masterTarget = dbToLinear(_masterFaderDB.load());
     float mPeak = 0.0f;
     for (UInt32 n = 0; n < frames; ++n) {
         _masterSmoothGain += smoothCoeff * (masterTarget - _masterSmoothGain);
         float y1 = out1[n];
-        float y2 = out2[n];
-        for (int b = 0; b < 3; ++b) {
-            y1 = _masterEQ[b].process(y1);
+        for (int b = 0; b < 3; ++b) y1 = _masterEQ[0][b].process(y1);
+        y1 = softClip(y1 * _masterSmoothGain);
+        out1[n] = y1;
+        mPeak = std::max(mPeak, std::fabs(y1));
+
+        if (out2) {
+            float y2 = out2[n];
+            for (int b = 0; b < 3; ++b) y2 = _masterEQ[1][b].process(y2);
+            y2 = softClip(y2 * _masterSmoothGain);
+            out2[n] = y2;
+            mPeak = std::max(mPeak, std::fabs(y2));
         }
-        y1 *= _masterSmoothGain;
-        y2 *= _masterSmoothGain;
-        out1[n] = std::tanh(y1);
-        out2[n] = std::tanh(y2);
-        mPeak = std::max(mPeak, std::max(std::fabs(out1[n]), std::fabs(out2[n])));
     }
     _masterPeak.store(mPeak);
     return noErr;
 }
 
-- (void)setChannel:(NSInteger)ch enabled:(BOOL)enabled { _channels[ch].enabled.store(enabled); }
-- (BOOL)isChannelEnabled:(NSInteger)ch { return _channels[ch].enabled.load(); }
-- (void)setChannel:(NSInteger)ch faderDB:(float)db { _channels[ch].faderDB.store(db); }
-- (float)channelFaderDB:(NSInteger)ch { return _channels[ch].faderDB.load(); }
-- (void)setChannel:(NSInteger)ch route:(OutputRoute)route { _channels[ch].route.store(route); }
-- (OutputRoute)channelRoute:(NSInteger)ch { return (OutputRoute)_channels[ch].route.load(); }
-- (void)setRCAInputSelection:(RCAInputSelection)selection { _channels[2].rcaSelection.store(selection); }
-- (RCAInputSelection)rcaInputSelection { return (RCAInputSelection)_channels[2].rcaSelection.load(); }
+#pragma mark - Controles por canal
+
+- (void)setChannel:(NSInteger)ch enabled:(BOOL)enabled { if (CH_OK(ch)) _channels[ch].enabled.store(enabled); }
+- (BOOL)isChannelEnabled:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].enabled.load() : NO; }
+- (void)setChannel:(NSInteger)ch faderDB:(float)db { if (CH_OK(ch)) _channels[ch].faderDB.store(clampf(db, -60.0f, 6.0f)); }
+- (float)channelFaderDB:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].faderDB.load() : 0.0f; }
+- (void)setChannel:(NSInteger)ch route:(OutputRoute)route {
+    if (CH_OK(ch) && route >= OutputRoute1 && route <= OutputRouteBoth) _channels[ch].route.store((int)route);
+}
+- (OutputRoute)channelRoute:(NSInteger)ch { return CH_OK(ch) ? (OutputRoute)_channels[ch].route.load() : OutputRouteBoth; }
+
+#pragma mark - Interruptores independientes de EQ y reverb
+
+- (void)setChannel:(NSInteger)ch eqEnabled:(BOOL)on { if (CH_OK(ch)) _channels[ch].eqOn.store(on); }
+- (BOOL)isChannelEQEnabled:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].eqOn.load() : NO; }
+- (void)setChannel:(NSInteger)ch reverbEnabled:(BOOL)on { if (CH_OK(ch)) _channels[ch].revOn.store(on); }
+- (BOOL)isChannelReverbEnabled:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].revOn.load() : NO; }
+
+#pragma mark - EQ y presets de EQ
+
 - (void)setChannel:(NSInteger)ch eqBand:(NSInteger)band gainDB:(float)db {
-    _channels[ch].eqDB[band].store(db);
+    if (!CH_OK(ch) || band < 0 || band >= kNumEQBands) return;
+    _channels[ch].eqDB[band].store(clampf(db, -12.0f, 12.0f));
     _channels[ch].eqDirty.store(true);
 }
-- (float)channel:(NSInteger)ch eqBandGainDB:(NSInteger)band { return _channels[ch].eqDB[band].load(); }
-- (void)setChannel:(NSInteger)ch eqEnabled:(BOOL)enabled { _channels[ch].eqEnabled.store(enabled); }
-- (BOOL)channelEQEnabled:(NSInteger)ch { return _channels[ch].eqEnabled.load(); }
-- (void)setChannel:(NSInteger)ch reverbEnabled:(BOOL)enabled { _channels[ch].revEnabled.store(enabled); }
-- (BOOL)channelReverbEnabled:(NSInteger)ch { return _channels[ch].revEnabled.load(); }
-- (void)setChannel:(NSInteger)ch reverbStyle:(ReverbStyle)style {
-    _channels[ch].revStyle.store(style);
-    _channels[ch].revDirty.store(true);
+- (float)channel:(NSInteger)ch eqBandGainDB:(NSInteger)band {
+    if (!CH_OK(ch) || band < 0 || band >= kNumEQBands) return 0.0f;
+    return _channels[ch].eqDB[band].load();
 }
-- (ReverbStyle)channelReverbStyle:(NSInteger)ch { return (ReverbStyle)_channels[ch].revStyle.load(); }
-- (void)setChannel:(NSInteger)ch reverbMix:(float)mix { _channels[ch].revMix.store(mix); }
-- (float)channelReverbMix:(NSInteger)ch { return _channels[ch].revMix.load(); }
-- (void)setChannel:(NSInteger)ch reverbPresenceDB:(float)db {
-    _channels[ch].revPresenceDB.store(db);
-    _channels[ch].revDirty.store(true);
-}
-- (float)channelReverbPresenceDB:(NSInteger)ch { return _channels[ch].revPresenceDB.load(); }
-- (void)setChannel:(NSInteger)ch reverbDecaySec:(float)sec { _channels[ch].revDecaySec.store(sec); }
-- (float)channelReverbDecaySec:(NSInteger)ch { return _channels[ch].revDecaySec.load(); }
-- (float)channelPeakLevel:(NSInteger)ch { return _channels[ch].peak.load(); }
 
-- (void)setMasterFaderDB:(float)db { _masterFaderDB.store(db); }
++ (NSArray<NSString *> *)eqPresetNames {
+    return @[@"Plano", @"Voz masculina", @"Voz femenina", @"Cálido", @"Música"];
+}
+
++ (NSArray<NSNumber *> *)eqPresetGainsAtIndex:(NSInteger)index {
+    if (index < 0 || index >= kNumEQPresets) return nil;
+    NSMutableArray<NSNumber *> *arr = [NSMutableArray arrayWithCapacity:kNumEQBands];
+    for (int b = 0; b < kNumEQBands; ++b) [arr addObject:@(kEQPresetGains[index][b])];
+    return arr;
+}
+
+- (void)setChannel:(NSInteger)ch applyEQPreset:(NSInteger)index {
+    if (!CH_OK(ch) || index < 0 || index >= kNumEQPresets) return;
+    for (int b = 0; b < kNumEQBands; ++b) _channels[ch].eqDB[b].store(kEQPresetGains[index][b]);
+    _channels[ch].eqDirty.store(true);
+}
+
+- (NSInteger)matchingEQPresetForChannel:(NSInteger)ch {
+    if (!CH_OK(ch)) return -1;
+    for (int p = 0; p < kNumEQPresets; ++p) {
+        BOOL same = YES;
+        for (int b = 0; b < kNumEQBands; ++b) {
+            if (std::fabs(_channels[ch].eqDB[b].load() - kEQPresetGains[p][b]) > 0.05f) { same = NO; break; }
+        }
+        if (same) return p;
+    }
+    return -1;
+}
+
+#pragma mark - Reverb
+
++ (NSArray<NSString *> *)reverbStyleNames {
+    return @[@"Room", @"Hall", @"Plate", @"Vocal", @"Gran Hall", @"Concert"];
+}
+
++ (BOOL)reverbStyleHasDefinedValues:(ReverbStyle)style {
+    return style == ReverbStyleGranHall || style == ReverbStyleConcert;
+}
+
+- (void)setChannel:(NSInteger)ch reverbStyle:(ReverbStyle)style {
+    if (!CH_OK(ch) || style < ReverbStyleRoom || style > ReverbStyleConcert) return;
+    _channels[ch].revStyle.store((int)style);
+    _channels[ch].revDirty.store(true);
+}
+- (ReverbStyle)channelReverbStyle:(NSInteger)ch { return CH_OK(ch) ? (ReverbStyle)_channels[ch].revStyle.load() : ReverbStyleVocal; }
+
+- (void)setChannel:(NSInteger)ch selectReverbStyleApplyingValues:(ReverbStyle)style {
+    if (!CH_OK(ch) || style < ReverbStyleRoom || style > ReverbStyleConcert) return;
+    ChannelDSP &c = _channels[ch];
+    if (style == ReverbStyleGranHall) {
+        c.revDecaySec.store(kGranHallDefaults.decaySec);
+        c.revMix.store(kGranHallDefaults.mix);
+        c.revPresenceDB.store(kGranHallDefaults.presenceDB);
+    } else if (style == ReverbStyleConcert) {
+        c.revDecaySec.store(kConcertDefaults.decaySec);
+        c.revMix.store(kConcertDefaults.mix);
+        c.revPresenceDB.store(kConcertDefaults.presenceDB);
+    }
+    c.revStyle.store((int)style);
+    c.revDirty.store(true);
+}
+
+- (void)setChannel:(NSInteger)ch reverbMix:(float)mix { if (CH_OK(ch)) _channels[ch].revMix.store(clampf(mix, 0.0f, 1.0f)); }
+- (float)channelReverbMix:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].revMix.load() : 0.0f; }
+- (void)setChannel:(NSInteger)ch reverbPresenceDB:(float)db {
+    if (!CH_OK(ch)) return;
+    _channels[ch].revPresenceDB.store(clampf(db, -6.0f, 12.0f));
+    _channels[ch].revDirty.store(true);
+}
+- (float)channelReverbPresenceDB:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].revPresenceDB.load() : 0.0f; }
+- (void)setChannel:(NSInteger)ch reverbDecaySec:(float)sec {
+    if (!CH_OK(ch)) return;
+    _channels[ch].revDecaySec.store(clampf(sec, 0.3f, 5.0f));
+    _channels[ch].revDirty.store(true);   // la ganancia de realimentación se recalcula solo al cambiar
+}
+- (float)channelReverbDecaySec:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].revDecaySec.load() : 1.4f; }
+- (float)channelPeakLevel:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].peak.load() : 0.0f; }
+
+#pragma mark - Máster
+
+- (void)setMasterFaderDB:(float)db { _masterFaderDB.store(clampf(db, -60.0f, 6.0f)); }
 - (float)masterFaderDB { return _masterFaderDB.load(); }
 - (void)setMasterEQBand:(NSInteger)band gainDB:(float)db {
-    _masterEQDB[band].store(db);
+    if (band < 0 || band >= 3) return;
+    _masterEQDB[band].store(clampf(db, -12.0f, 12.0f));
     _masterEQDirty.store(true);
 }
-- (float)masterEQBandGainDB:(NSInteger)band { return _masterEQDB[band].load(); }
+- (float)masterEQBandGainDB:(NSInteger)band { return (band >= 0 && band < 3) ? _masterEQDB[band].load() : 0.0f; }
 - (float)masterPeakLevel { return _masterPeak.load(); }
+
+#pragma mark - Persistencia
 
 - (void)saveCurrentState {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -501,10 +470,9 @@ static OSStatus RenderCallback(void *inRefCon,
         [ud setBool:_channels[c].enabled.load() forKey:[NSString stringWithFormat:@"ch%d_on", c]];
         [ud setFloat:_channels[c].faderDB.load() forKey:[NSString stringWithFormat:@"ch%d_fader", c]];
         [ud setInteger:_channels[c].route.load() forKey:[NSString stringWithFormat:@"ch%d_route", c]];
-        if (c == 2) [ud setInteger:_channels[c].rcaSelection.load() forKey:@"rca_input_selection"];
+        [ud setBool:_channels[c].eqOn.load() forKey:[NSString stringWithFormat:@"ch%d_eq_on", c]];
+        [ud setBool:_channels[c].revOn.load() forKey:[NSString stringWithFormat:@"ch%d_rev_on", c]];
         [ud setInteger:_channels[c].revStyle.load() forKey:[NSString stringWithFormat:@"ch%d_rev_style", c]];
-        [ud setBool:_channels[c].eqEnabled.load() forKey:[NSString stringWithFormat:@"ch%d_eq_on", c]];
-        [ud setBool:_channels[c].revEnabled.load() forKey:[NSString stringWithFormat:@"ch%d_rev_on", c]];
         [ud setFloat:_channels[c].revMix.load() forKey:[NSString stringWithFormat:@"ch%d_rev_mix", c]];
         [ud setFloat:_channels[c].revPresenceDB.load() forKey:[NSString stringWithFormat:@"ch%d_rev_pres", c]];
         [ud setFloat:_channels[c].revDecaySec.load() forKey:[NSString stringWithFormat:@"ch%d_rev_dec", c]];
@@ -518,29 +486,34 @@ static OSStatus RenderCallback(void *inRefCon,
 - (void)loadSavedState {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if (![ud objectForKey:@"master_fader"]) return;
-    _masterFaderDB.store([ud floatForKey:@"master_fader"]);
+    _masterFaderDB.store(clampf([ud floatForKey:@"master_fader"], -60.0f, 6.0f));
     for (int b = 0; b < 3; ++b) {
-        _masterEQDB[b].store([ud floatForKey:[NSString stringWithFormat:@"master_eq_%d", b]]);
+        _masterEQDB[b].store(clampf([ud floatForKey:[NSString stringWithFormat:@"master_eq_%d", b]], -12.0f, 12.0f));
     }
     _masterEQDirty.store(true);
     for (int c = 0; c < kNumChannels; ++c) {
-        _channels[c].enabled.store([ud boolForKey:[NSString stringWithFormat:@"ch%d_on", c]]);
-        _channels[c].faderDB.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_fader", c]]);
-        _channels[c].route.store((int)[ud integerForKey:[NSString stringWithFormat:@"ch%d_route", c]]);
-        if (c == 2 && [ud objectForKey:@"rca_input_selection"]) _channels[c].rcaSelection.store((int)[ud integerForKey:@"rca_input_selection"]);
-        _channels[c].revStyle.store((int)[ud integerForKey:[NSString stringWithFormat:@"ch%d_rev_style", c]]);
-        NSString *eqOnKey = [NSString stringWithFormat:@"ch%d_eq_on", c];
+        ChannelDSP &ch = _channels[c];
+        ch.enabled.store([ud boolForKey:[NSString stringWithFormat:@"ch%d_on", c]]);
+        ch.faderDB.store(clampf([ud floatForKey:[NSString stringWithFormat:@"ch%d_fader", c]], -60.0f, 6.0f));
+        int route = (int)[ud integerForKey:[NSString stringWithFormat:@"ch%d_route", c]];
+        ch.route.store((route >= 0 && route <= 2) ? route : (int)OutputRouteBoth);
+
+        // Claves nuevas: si no existen (estado guardado por la versión anterior), EQ y reverb quedan encendidos.
+        NSString *eqOnKey  = [NSString stringWithFormat:@"ch%d_eq_on", c];
         NSString *revOnKey = [NSString stringWithFormat:@"ch%d_rev_on", c];
-        if ([ud objectForKey:eqOnKey]) _channels[c].eqEnabled.store([ud boolForKey:eqOnKey]);
-        if ([ud objectForKey:revOnKey]) _channels[c].revEnabled.store([ud boolForKey:revOnKey]);
-        _channels[c].revMix.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_mix", c]]);
-        _channels[c].revPresenceDB.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_pres", c]]);
-        _channels[c].revDecaySec.store([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_dec", c]]);
+        ch.eqOn.store([ud objectForKey:eqOnKey]  ? [ud boolForKey:eqOnKey]  : YES);
+        ch.revOn.store([ud objectForKey:revOnKey] ? [ud boolForKey:revOnKey] : YES);
+
+        int style = (int)[ud integerForKey:[NSString stringWithFormat:@"ch%d_rev_style", c]];
+        ch.revStyle.store((style >= 0 && style < kNumReverbStyles) ? style : (int)StyleVocal);
+        ch.revMix.store(clampf([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_mix", c]], 0.0f, 1.0f));
+        ch.revPresenceDB.store(clampf([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_pres", c]], -6.0f, 12.0f));
+        ch.revDecaySec.store(clampf([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_dec", c]], 0.3f, 5.0f));
         for (int b = 0; b < kNumEQBands; ++b) {
-            _channels[c].eqDB[b].store([ud floatForKey:[NSString stringWithFormat:@"ch%d_eq_%d", c, b]]);
+            ch.eqDB[b].store(clampf([ud floatForKey:[NSString stringWithFormat:@"ch%d_eq_%d", c, b]], -12.0f, 12.0f));
         }
-        _channels[c].eqDirty.store(true);
-        _channels[c].revDirty.store(true);
+        ch.markAllDirty();
     }
 }
+
 @end
