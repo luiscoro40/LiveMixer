@@ -1,4 +1,5 @@
 #import "LiveRecorder.h"
+#import <dispatch/dispatch.h>
 #include "lame.h"
 #include <atomic>
 #include <stdint.h>
