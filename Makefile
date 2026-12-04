@@ -6,7 +6,7 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = LiveMixer
 
-LiveMixer_FILES = main.m LiveAudioEngine.mm LiveRecorder.mm MixerViewController.m
+LiveMixer_FILES = main.m LiveAudioEngine.mm LiveRecorder.mm MixerViewController.m LMRecordingsViewController.m
 LiveMixer_FRAMEWORKS = UIKit Foundation AVFoundation AudioToolbox QuartzCore CoreGraphics
 LiveMixer_CFLAGS = -fobjc-arc -O2 -fno-modules -Ivendor/lame/include
 LiveMixer_CCFLAGS = -fobjc-arc -O2 -fno-modules -Ivendor/lame/include
