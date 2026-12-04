@@ -171,6 +171,28 @@ jobs:
           chmod +x "$W"
           ln -sfn "$W" "$THEOS/toolchain/linux/iphone/bin/clang++"
 
+      - name: Compilar codificador MP3 LAME para ARMv7
+        run: |
+          set -euo pipefail
+          mkdir -p vendor
+          curl -fL --retry 3 "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz" -o /tmp/lame.tar.gz
+          tar -xzf /tmp/lame.tar.gz -C vendor
+          mv vendor/lame-3.100 vendor/lame
+          export THEOS=$HOME/theos
+          export PATH="$THEOS/toolchain/linux/iphone/bin:$PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
+          CC="$THEOS/toolchain/linux/iphone/bin/clang"
+          cd vendor/lame
+          ./configure --host=arm-apple-darwin --enable-static --disable-shared --disable-frontend --disable-decoder --disable-analyzer --with-pic \
+            CC="$CC" AR=llvm-ar RANLIB=llvm-ranlib \
+            CFLAGS="-O2 -fPIC -arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK" \
+            LDFLAGS="-arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK"
+          make -j2
+          test -s libmp3lame/.libs/libmp3lame.a
+          echo "LAME ARMv7 estático compilado correctamente"
+          file libmp3lame/.libs/libmp3lame.a
+
       - name: Compilar LiveMixer ARMv7
         run: |
           export THEOS=$HOME/theos
