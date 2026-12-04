@@ -348,10 +348,19 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     panel.layer.borderColor = [UIColor colorWithWhite:0.35 alpha:1.0].CGColor;
     [self.modalOverlay addSubview:panel];
 
-    UILabel *hdr = [self makeLabelAt:CGRectMake(20, 12, 700, 34)
+    UILabel *hdr = [self makeLabelAt:CGRectMake(20, 12, 500, 34)
                                 text:[NSString stringWithFormat:@"CANAL %ld — EQ 10 BANDAS Y REVERB", (long)(ch + 1)]
-                                size:18];
+                                size:17];
     [panel addSubview:hdr];
+    [panel addSubview:[self makeButton:@"GUARDAR PRESET" frame:CGRectMake(530, 12, 125, 34)
+                                 color:[UIColor colorWithRed:0.16 green:0.58 blue:0.32 alpha:1.0]
+                                  size:10 action:@selector(saveAndNamePreset)]];
+    [panel addSubview:[self makeButton:@"CARGAR PRESET" frame:CGRectMake(660, 12, 125, 34)
+                                 color:[UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1.0]
+                                  size:10 action:@selector(loadNamedPreset)]];
+    [panel addSubview:[self makeButton:@"VOLVER" frame:CGRectMake(790, 12, 140, 34)
+                                 color:[UIColor colorWithRed:0.75 green:0.22 blue:0.22 alpha:1.0]
+                                  size:12 action:@selector(closeModal)]];
 
     // ---------- EQ ----------
     self.eqToggleButton = [self makeButton:@"EQ" frame:CGRectMake(24, 52, 220, 34)
@@ -435,18 +444,6 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     self.sliderDec.minimumValue = 0.3f; self.sliderDec.maximumValue = 5.0f;
     [self.sliderDec addTarget:self action:@selector(reverbDecayChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.sliderDec];
-
-    // Presets guardados por el usuario
-    [panel addSubview:[self makeButton:@"GUARDAR / RENOMBRAR" frame:CGRectMake(24, 566, 232, 44)
-                                 color:[UIColor colorWithRed:0.16 green:0.58 blue:0.32 alpha:1.0]
-                                  size:13 action:@selector(saveAndNamePreset)]];
-    [panel addSubview:[self makeButton:@"CARGAR PRESET" frame:CGRectMake(272, 566, 232, 44)
-                                 color:[UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1.0]
-                                  size:13 action:@selector(loadNamedPreset)]];
-
-    [panel addSubview:[self makeButton:@"VOLVER AL MIXER" frame:CGRectMake(24, 622, 480, 54)
-                                 color:[UIColor colorWithRed:0.75 green:0.22 blue:0.22 alpha:1.0]
-                                  size:15 action:@selector(closeModal)]];
 
     [self buildFXSectionInPanel:panel];
     [self syncEffectsUI];
