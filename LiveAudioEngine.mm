@@ -288,8 +288,6 @@ static OSStatus RenderCallback(void *inRefCon,
         }
         _rawInputPeaks[channel].store(rawPeak);
     }
-    const float *inL = input[0];
-    const float *inR = (capturedChannels > 1) ? input[1] : input[0];
 
     float *out1 = (float *)ioData->mBuffers[0].mData;
     float *out2 = (float *)ioData->mBuffers[1].mData;
