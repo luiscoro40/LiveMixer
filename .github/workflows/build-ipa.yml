@@ -96,9 +96,9 @@ jobs:
           if [ -n "$CAND" ]; then
             cp -a "$CAND" "$HOME/compat/libtinfo.so.5"
           fi
-          SSL_NAME=$(curl -fsSL "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/" | grep -oE 'libssl1\.1_[^"<>]+_amd64\.deb' | tail -n 1 || true)
+          SSL_NAME=$(curl -fsSL --connect-timeout 10 --max-time 20 --retry 2 "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/" | grep -oE 'libssl1\.1_[^"<>]+_amd64\.deb' | tail -n 1 || true)
           if [ -n "$SSL_NAME" ]; then
-            curl -fL "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/$SSL_NAME" -o /tmp/tinfo/ssl.deb || true
+            curl -fL --connect-timeout 10 --max-time 30 --retry 2 "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/$SSL_NAME" -o /tmp/tinfo/ssl.deb || true
             if [ -s /tmp/tinfo/ssl.deb ]; then
               mkdir -p /tmp/tinfo/xssl
               dpkg -x /tmp/tinfo/ssl.deb /tmp/tinfo/xssl || true
