@@ -112,7 +112,7 @@ jobs:
       - name: Instalar toolchain iOS
         run: |
           export THEOS=$HOME/theos
-          curl -fL --retry 3 -o /tmp/ios-toolchain.tar.lzma "https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
+          curl -fL --retry 5 --retry-all-errors --retry-delay 2 -o /tmp/ios-toolchain.tar.lzma "https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
           TMP=$(mktemp -d)
           tar --lzma -xf /tmp/ios-toolchain.tar.lzma -C "$TMP"
           TCDIR=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)
