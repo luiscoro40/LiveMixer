@@ -11,6 +11,8 @@
 @property (nonatomic, assign) NSInteger statusTick;
 @property (nonatomic, strong) UILabel *auxTitleLabel;
 @property (nonatomic, strong) UILabel *auxSubtitleLabel;
+@property (nonatomic, strong) UIButton *recordButton;
+@property (nonatomic, strong) UILabel *recordStatusLabel;
 
 // Panel de efectos
 @property (nonatomic, strong) UIButton *eqToggleButton;
@@ -75,6 +77,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(flushSave) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(flushSave) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(recordingDidFinish:) name:LiveRecorderDidFinishNotification object:nil];
 }
 
 - (void)dealloc {
@@ -211,6 +214,23 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             lblDual.layer.borderColor = [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:0.5].CGColor;
             lblDual.layer.cornerRadius = 6.0;
             [col addSubview:lblDual];
+
+            self.recordButton = [UIButton buttonWithType:UIButtonTypeCustom];
+            self.recordButton.frame = CGRectMake(16, 174, colW - 32, 48);
+            self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
+            self.recordButton.layer.cornerRadius = 8.0;
+            [self.recordButton setTitle:@"●  GRABAR MP3 256" forState:UIControlStateNormal];
+            self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+            [self.recordButton addTarget:self action:@selector(toggleRecording) forControlEvents:UIControlEventTouchUpInside];
+            [col addSubview:self.recordButton];
+
+            self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 228, colW - 28, 34)];
+            self.recordStatusLabel.text = @"LISTO • ESTÉREO";
+            self.recordStatusLabel.font = [UIFont boldSystemFontOfSize:11];
+            self.recordStatusLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
+            self.recordStatusLabel.textAlignment = NSTextAlignmentCenter;
+            self.recordStatusLabel.adjustsFontSizeToFitWidth = YES;
+            [col addSubview:self.recordStatusLabel];
         }
 
         UISlider *fader = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 380, 44)];
@@ -306,6 +326,55 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     if (++self.statusTick >= 20) {
         self.statusTick = 0;
         [self refreshStatus];
+    }
+}
+
+
+#pragma mark - Grabación MP3 máster
+
+- (void)toggleRecording {
+    if (self.engine.isRecording) {
+        [self.engine stopRecording];
+        self.recordButton.enabled = NO;
+        self.recordButton.backgroundColor = [UIColor darkGrayColor];
+        [self.recordButton setTitle:@"PROCESANDO MP3…" forState:UIControlStateNormal];
+        self.recordStatusLabel.text = @"FINALIZANDO Y CONVIRTIENDO A 256 KBPS";
+        return;
+    }
+    NSError *error = nil;
+    if (![self.engine startRecording:&error]) {
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"No se pudo grabar"
+            message:(error.localizedDescription ?: @"Comprueba el espacio disponible.")
+            delegate:nil cancelButtonTitle:@"ACEPTAR" otherButtonTitles:nil];
+        [alert show];
+        return;
+    }
+    self.recordButton.backgroundColor = [UIColor colorWithRed:0.92 green:0.08 blue:0.10 alpha:1.0];
+    [self.recordButton setTitle:@"■  DETENER GRABACIÓN" forState:UIControlStateNormal];
+    self.recordStatusLabel.text = @"● GRABANDO MEZCLA ESTÉREO";
+    self.recordStatusLabel.textColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.30 alpha:1.0];
+}
+
+- (void)recordingDidFinish:(NSNotification *)note {
+    self.recordButton.enabled = YES;
+    self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
+    [self.recordButton setTitle:@"●  GRABAR MP3 256" forState:UIControlStateNormal];
+    NSString *path = note.userInfo[@"path"];
+    if (path.length) {
+        self.recordStatusLabel.text = @"MP3 256 KBPS GUARDADO";
+        self.recordStatusLabel.textColor = [UIColor colorWithRed:0.25 green:0.9 blue:0.45 alpha:1.0];
+        NSString *name = path.lastPathComponent;
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Grabación lista"
+            message:[NSString stringWithFormat:@"%@\\nCarpeta: Grabaciones LiveMixer", name]
+            delegate:nil cancelButtonTitle:@"ACEPTAR" otherButtonTitles:nil];
+        [alert show];
+    } else {
+        self.recordStatusLabel.text = @"ERROR AL CONVERTIR A MP3";
+        self.recordStatusLabel.textColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.30 alpha:1.0];
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"Error de grabación"
+            message:(note.userInfo[@"error"] ?: @"No se pudo crear el MP3.")
+            delegate:nil cancelButtonTitle:@"ACEPTAR" otherButtonTitles:nil];
+        [alert show];
     }
 }
 
