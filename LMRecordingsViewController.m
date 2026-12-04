@@ -85,7 +85,7 @@
     NSString *name = self.recordings[indexPath.row];
     cell.textLabel.text = name;
     NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:[[self recordingsFolder] stringByAppendingPathComponent:name] error:nil];
-    unsigned long long bytes = [attrs fileSize];
+    unsigned long long bytes = [attrs[NSFileSize] unsignedLongLongValue];
     cell.detailTextLabel.text = [NSString stringWithFormat:@"MP3 estéreo • %.2f MB • Toca para opciones", bytes / 1048576.0];
     return cell;
 }
