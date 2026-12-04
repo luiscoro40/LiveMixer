@@ -17,6 +17,8 @@ static_assert((int)ReverbStyleRoom == StyleRoom && (int)ReverbStyleHall == Style
 
 #define CH_OK(ch) ((ch) >= 0 && (ch) < kNumChannels)
 
+static const int kMaxInputChannels = 4;   // L, R y, si el hardware las ofrece, 2 entradas más (RCA)
+
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 static AudioStreamBasicDescription MakeFloatFormat(Float64 fs, UInt32 channels) {
@@ -47,8 +49,8 @@ static AudioStreamBasicDescription MakeFloatFormat(Float64 fs, UInt32 channels) 
     UInt32 _inChannels;              // canales reales de entrada que entrega el hardware (1 o 2)
 
     // Buffers reservados una sola vez (nunca en el hilo de audio)
-    AudioBufferList *_inList;        // lista con espacio real para 2 AudioBuffer
-    float *_inBuf[2];                // entrada L / R
+    AudioBufferList *_inList;        // lista con espacio real para kMaxInputChannels AudioBuffer
+    float *_inBuf[kMaxInputChannels];// entradas físicas (L, R y las extra si existen)
     float *_auxBuf;                  // canal 3: auxiliar / RCA (propio, no comparte memoria)
     float *_chBuf;                   // salida temporal de cada canal
 }
@@ -80,12 +82,11 @@ static OSStatus RenderCallback(void *inRefCon,
 
         // --- Reserva de memoria correcta ---
         // AudioBufferList solo trae UN AudioBuffer dentro de la estructura. Para dos buffers hay
-        // que reservar offsetof(mBuffers) + 2 * sizeof(AudioBuffer). Antes se reservaba uno solo
+        // que reservar offsetof(mBuffers) + N * sizeof(AudioBuffer). Antes se reservaba uno solo
         // y se escribía un segundo: escritura fuera de memoria (corrupción y distorsión).
-        size_t listSize = offsetof(AudioBufferList, mBuffers) + 2 * sizeof(AudioBuffer);
+        size_t listSize = offsetof(AudioBufferList, mBuffers) + kMaxInputChannels * sizeof(AudioBuffer);
         _inList = (AudioBufferList *)calloc(1, listSize);
-        _inBuf[0] = (float *)calloc(kMaxFrames, sizeof(float));
-        _inBuf[1] = (float *)calloc(kMaxFrames, sizeof(float));
+        for (int i = 0; i < kMaxInputChannels; ++i) _inBuf[i] = (float *)calloc(kMaxFrames, sizeof(float));
         _auxBuf   = (float *)calloc(kMaxFrames, sizeof(float));
         _chBuf    = (float *)calloc(kMaxFrames, sizeof(float));
 
@@ -104,8 +105,7 @@ static OSStatus RenderCallback(void *inRefCon,
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self stopEngine];
     free(_inList);
-    free(_inBuf[0]);
-    free(_inBuf[1]);
+    for (int i = 0; i < kMaxInputChannels; ++i) free(_inBuf[i]);
     free(_auxBuf);
     free(_chBuf);
 }
@@ -116,6 +116,8 @@ static OSStatus RenderCallback(void *inRefCon,
 }
 
 - (double)sampleRate { return _fs; }
+- (NSInteger)inputChannelCount { return (NSInteger)_inChannels; }
+- (BOOL)auxIsIndependent { return _inChannels >= 3; }
 
 - (NSString *)routeDescription {
     AVAudioSessionRouteDescription *route = [[AVAudioSession sharedInstance] currentRoute];
@@ -123,7 +125,8 @@ static OSStatus RenderCallback(void *inRefCon,
     AVAudioSessionPortDescription *outPort = route.outputs.firstObject;
     NSString *inName  = inPort.portName  ?: @"sin entrada";
     NSString *outName = outPort.portName ?: @"sin salida";
-    return [NSString stringWithFormat:@"%@ → %@ • %.1f kHz", inName, outName, _fs / 1000.0];
+    return [NSString stringWithFormat:@"%@ → %@ • %.1f kHz • %ld entradas",
+            inName, outName, _fs / 1000.0, (long)_inChannels];
 }
 
 #pragma mark - Sesión de audio y arranque
@@ -152,7 +155,8 @@ static OSStatus RenderCallback(void *inRefCon,
 
 - (BOOL)startEngine {
     if (_rioUnit != NULL) return YES;   // ya estaba iniciado
-    if (!_inList || !_inBuf[0] || !_inBuf[1] || !_auxBuf || !_chBuf) return NO;
+    if (!_inList || !_auxBuf || !_chBuf) return NO;
+    for (int i = 0; i < kMaxInputChannels; ++i) if (!_inBuf[i]) return NO;
 
     AVAudioSession *session = [AVAudioSession sharedInstance];
     NSError *err = nil;
@@ -164,6 +168,14 @@ static OSStatus RenderCallback(void *inRefCon,
     [session setPreferredSampleRate:44100.0 error:&err];
     [session setPreferredIOBufferDuration:256.0 / 44100.0 error:&err];
     [session setActive:YES error:&err];
+
+    // Si el hardware ofrece más de 2 entradas, se piden (hasta 4) para que la RCA sea un canal propio.
+    NSInteger maxIn = session.maximumInputNumberOfChannels;
+    if (maxIn > 2) {
+        [session setPreferredInputNumberOfChannels:MIN(maxIn, (NSInteger)kMaxInputChannels) error:&err];
+    }
+    NSInteger hwIn = session.inputNumberOfChannels;
+    UInt32 wantedIn = (hwIn >= 3) ? (UInt32)MIN(hwIn, (NSInteger)kMaxInputChannels) : 2;
     _fs = (float)session.sampleRate;
     if (_fs < 8000.0f) _fs = 44100.0f;
 
@@ -186,11 +198,17 @@ static OSStatus RenderCallback(void *inRefCon,
     AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_MaximumFramesPerSlice,
                          kAudioUnitScope_Global, 0, &maxFrames, sizeof(maxFrames));
 
-    // Entrada: se intenta estéreo y, si el hardware solo ofrece 1 canal, se usa mono.
-    _inChannels = 2;
-    AudioStreamBasicDescription inFmt = MakeFloatFormat(_fs, 2);
+    // Entrada: se intenta con los canales que reporta el hardware; si no se acepta, 2 y luego 1.
+    _inChannels = wantedIn;
+    AudioStreamBasicDescription inFmt = MakeFloatFormat(_fs, _inChannels);
     OSStatus st = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
                                        kAudioUnitScope_Output, 1, &inFmt, sizeof(inFmt));
+    if (st != noErr && _inChannels > 2) {
+        _inChannels = 2;
+        inFmt = MakeFloatFormat(_fs, 2);
+        st = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
+                                  kAudioUnitScope_Output, 1, &inFmt, sizeof(inFmt));
+    }
     if (st != noErr) {
         _inChannels = 1;
         inFmt = MakeFloatFormat(_fs, 1);
@@ -265,7 +283,7 @@ static OSStatus RenderCallback(void *inRefCon,
     const size_t bytes = (size_t)frames * sizeof(float);
 
     // --- Entrada: lista con espacio real para los buffers que se declaran ---
-    const UInt32 nIn = _inChannels;
+    const UInt32 nIn = (_inChannels < (UInt32)kMaxInputChannels) ? _inChannels : (UInt32)kMaxInputChannels;
     _inList->mNumberBuffers = nIn;
     for (UInt32 i = 0; i < nIn; ++i) {
         _inList->mBuffers[i].mNumberChannels = 1;
@@ -274,19 +292,29 @@ static OSStatus RenderCallback(void *inRefCon,
     }
     OSStatus status = AudioUnitRender(_rioUnit, flags, ts, 1, frames, _inList);
 
-    const float *inL = _inBuf[0];
-    const float *inR = _inBuf[1];
+    const float *in[kMaxInputChannels];
+    for (int i = 0; i < kMaxInputChannels; ++i) in[i] = _inBuf[i];
     if (status != noErr) {
-        memset(_inBuf[0], 0, bytes);
-        memset(_inBuf[1], 0, bytes);
+        for (UInt32 i = 0; i < nIn; ++i) memset(_inBuf[i], 0, bytes);
     } else {
-        if (_inList->mBuffers[0].mData) inL = (const float *)_inList->mBuffers[0].mData;
-        if (nIn > 1 && _inList->mBuffers[1].mData) inR = (const float *)_inList->mBuffers[1].mData;
-        else inR = inL;     // hardware mono: ambos canales reciben la misma señal
+        for (UInt32 i = 0; i < nIn; ++i) {
+            if (_inList->mBuffers[i].mData) in[i] = (const float *)_inList->mBuffers[i].mData;
+        }
     }
+    const float *inL = in[0];
+    const float *inR = (nIn > 1) ? in[1] : in[0];     // hardware mono: ambos canales reciben lo mismo
 
-    // Canal 3 (auxiliar / RCA): buffer propio con el promedio de L y R
-    for (UInt32 n = 0; n < frames; ++n) _auxBuf[n] = 0.5f * (inL[n] + inR[n]);
+    // Canal 3 (auxiliar / RCA), siempre en su propio buffer:
+    //  - 4 entradas físicas: promedio de las dos entradas RCA (L y R)
+    //  - 3 entradas físicas: la tercera entrada
+    //  - 2 o menos: no hay RCA separada, queda la suma L+R de las entradas 1 y 2
+    if (nIn >= 4) {
+        for (UInt32 n = 0; n < frames; ++n) _auxBuf[n] = 0.5f * (in[2][n] + in[3][n]);
+    } else if (nIn == 3) {
+        memcpy(_auxBuf, in[2], bytes);
+    } else {
+        for (UInt32 n = 0; n < frames; ++n) _auxBuf[n] = 0.5f * (inL[n] + inR[n]);
+    }
 
     memset(out1, 0, bytes);
     if (out2) memset(out2, 0, bytes);

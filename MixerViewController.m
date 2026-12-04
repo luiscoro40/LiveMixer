@@ -9,6 +9,8 @@
 @property (nonatomic, assign) NSInteger activeEffectChannel;
 @property (nonatomic, strong) UIView *modalOverlay;
 @property (nonatomic, assign) NSInteger statusTick;
+@property (nonatomic, strong) UILabel *auxTitleLabel;
+@property (nonatomic, strong) UILabel *auxSubtitleLabel;
 
 // Panel de efectos
 @property (nonatomic, strong) UIButton *eqToggleButton;
@@ -106,15 +108,23 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         self.statusLabel.textColor = [UIColor colorWithRed:0.95 green:0.35 blue:0.30 alpha:1.0];
         return;
     }
+    [self updateAuxLabels];
     self.statusLabel.text = [self.engine routeDescription];
     self.statusLabel.textColor = self.engine.isHardwareConnected
         ? [UIColor colorWithRed:0.2 green:0.9 blue:0.4 alpha:1.0]
         : [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:1.0];
 }
 
+// El canal 3 se rotula según lo que el hardware entrega de verdad.
+- (void)updateAuxLabels {
+    BOOL independent = self.engine.auxIsIndependent;
+    self.auxTitleLabel.text = independent ? @"RCA / AUX" : @"SUMA 1 + 2 (MONO)";
+    self.auxSubtitleLabel.text = independent ? @"ENTRADA PROPIA (3-4)" : @"L+R DE LAS ENTRADAS 1 Y 2";
+}
+
 - (void)buildMixerColumns {
-    NSArray *titles = @[@"MIC / LÍNEA 1", @"MIC / LÍNEA 2", @"AUXILIAR MONO", @"MÁSTER"];
-    NSArray *subtitles = @[@"MONO IN 1", @"MONO IN 2", @"L+R SUM -> MONO", @"SALIDA 1 + 2 (SIN REVERB)"];
+    NSArray *titles = @[@"MIC / LÍNEA 1", @"MIC / LÍNEA 2", @"SUMA 1 + 2 (MONO)", @"MÁSTER"];
+    NSArray *subtitles = @[@"MONO IN 1", @"MONO IN 2", @"L+R DE LAS ENTRADAS 1 Y 2", @"SALIDA 1 + 2 (SIN REVERB)"];
     CGFloat colW = 244.0;
     CGFloat spacing = 10.0;
 
@@ -136,9 +146,13 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         lblTitle.textColor = [UIColor whiteColor];
         lblTitle.textAlignment = NSTextAlignmentCenter;
         [col addSubview:lblTitle];
+        if (i == 2) self.auxTitleLabel = lblTitle;
 
         UILabel *lblSub = [[UILabel alloc] initWithFrame:CGRectMake(8, 36, colW - 16, 18)];
         lblSub.text = subtitles[i];
+        lblSub.adjustsFontSizeToFitWidth = YES;
+        lblSub.minimumScaleFactor = 0.7;
+        if (i == 2) self.auxSubtitleLabel = lblSub;
         lblSub.font = [UIFont systemFontOfSize:12];
         lblSub.textColor = [UIColor lightGrayColor];
         lblSub.textAlignment = NSTextAlignmentCenter;

@@ -19,6 +19,10 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 
 @property (nonatomic, readonly) BOOL isHardwareConnected;
 @property (nonatomic, readonly) double sampleRate;
+// Entradas físicas que entrega el hardware al iPad (1, 2, 3 o 4).
+@property (nonatomic, readonly) NSInteger inputChannelCount;
+// YES si el canal 3 (RCA) llega como entrada propia; NO si es la suma L+R de las entradas 1 y 2.
+@property (nonatomic, readonly) BOOL auxIsIndependent;
 
 - (BOOL)startEngine;
 - (void)stopEngine;
