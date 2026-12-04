@@ -308,10 +308,11 @@ static OSStatus RenderCallback(void *inRefCon,
     //  - 4 entradas físicas: promedio de las dos entradas RCA (L y R)
     //  - 3 entradas físicas: la tercera entrada
     //  - 2 o menos: no hay RCA separada, queda la suma L+R de las entradas 1 y 2
+    const float *auxSrc = _auxBuf;
     if (nIn >= 4) {
         for (UInt32 n = 0; n < frames; ++n) _auxBuf[n] = 0.5f * (in[2][n] + in[3][n]);
     } else if (nIn == 3) {
-        memcpy(_auxBuf, in[2], bytes);
+        auxSrc = in[2];                 // se usa directamente, sin copiar
     } else {
         for (UInt32 n = 0; n < frames; ++n) _auxBuf[n] = 0.5f * (inL[n] + inR[n]);
     }
@@ -320,7 +321,7 @@ static OSStatus RenderCallback(void *inRefCon,
     if (out2) memset(out2, 0, bytes);
 
     const float smoothCoeff = 1.0f - std::exp(-1.0f / (0.005f * _fs));
-    const float *sources[kNumChannels] = { inL, inR, _auxBuf };
+    const float *sources[kNumChannels] = { inL, inR, auxSrc };
 
     for (int c = 0; c < kNumChannels; ++c) {
         ChannelDSP &ch = _channels[c];
