@@ -99,6 +99,11 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 
 - (float)masterPeakLevel;
 
+// Grabación estéreo de la mezcla máster final a MP3 256 kbps.
+- (BOOL)startRecording:(NSError **)error;
+- (void)stopRecording;
+- (BOOL)isRecording;
+
 // Persistencia de estado
 - (void)saveCurrentState;
 - (void)loadSavedState;
