@@ -622,12 +622,12 @@ struct ChannelDSP {
                 x = x * (1.0f - revSmooth) + wet * revSmooth;
             }
 
-            // ---- Limitador (al final de la cadena) ----
-            x = runFX(lim, x, fxSmooth[FXLimiter], fxIdle[FXLimiter], fxT[FXLimiter], smoothCoeff);
-
             // ---- Fader / encendido ----
             smoothGain += smoothCoeff * (targetGain - smoothGain);
             x *= smoothGain;
+
+            // ---- Limitador después del fader: controla también los cambios de volumen ----
+            x = runFX(lim, x, fxSmooth[FXLimiter], fxIdle[FXLimiter], fxT[FXLimiter], smoothCoeff);
 
             out[i] = x;
             float ax = std::fabs(x);
