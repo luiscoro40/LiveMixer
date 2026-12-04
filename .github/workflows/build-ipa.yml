@@ -181,7 +181,7 @@ jobs:
           mv vendor/lame-3.100 vendor/lame
           export THEOS=$HOME/theos
           export PATH="$THEOS/toolchain/linux/iphone/bin:$PATH"
-          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:${LD_LIBRARY_PATH:-}"
           SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
           CC="$THEOS/toolchain/linux/iphone/bin/clang"
           cd vendor/lame
@@ -197,7 +197,7 @@ jobs:
       - name: Compilar LiveMixer ARMv7
         run: |
           export THEOS=$HOME/theos
-          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:${LD_LIBRARY_PATH:-}"
           export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$PATH"
           make clean || true
           set +e
