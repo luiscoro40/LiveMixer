@@ -207,27 +207,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           APP="Payload/LiveMixer.app"
           TARGET="$APP/Info.plist"
           SOURCE="Info.plist"
-
           mkdir -p "$APP"
           test -s "$APP/LiveMixer" || {
             echo "ERROR: No existe el ejecutable LiveMixer"
             exit 1
           }
-
           python3 - <<'PY'
           import plistlib
           import os
-
           app = "Payload/LiveMixer.app"
           target = os.path.join(app, "Info.plist")
           source = "Info.plist"
-
           data = {}
-
           def read_plist(path):
               if not os.path.isfile(path) or os.path.getsize(path) == 0:
                   return None
@@ -239,22 +233,15 @@ jobs:
               except Exception as error:
                   print("Aviso: no se pudo leer", path, "-", error)
               return None
-
-          # Primero intenta recuperar el plist existente.
           data = read_plist(target) or {}
-
-          # Si no sirve, intenta usar el plist original del proyecto.
           if not data:
               recovered = read_plist(source)
               if recovered:
                   data = recovered
                   print("Info.plist recuperado desde el proyecto")
-
-          # Si ambos están dañados, crea uno nuevo válido.
           if not data:
               print("Aviso: creando Info.plist nuevo")
               data = {}
-
           data["CFBundleExecutable"] = "LiveMixer"
           data.setdefault("CFBundleIdentifier", "com.luiscoro.livemixer")
           data.setdefault("CFBundleName", "LiveMixer")
@@ -269,24 +256,18 @@ jobs:
           data["UIRequiredDeviceCapabilities"] = ["armv7"]
           data["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
           data.setdefault("UIBackgroundModes", ["audio"])
-
           with open(target, "wb") as f:
               plistlib.dump(data, f, fmt=plistlib.FMT_XML, sort_keys=True)
-
-          # Comprobar que el archivo nuevo se puede leer.
           with open(target, "rb") as f:
               check = plistlib.load(f)
-
           assert isinstance(check, dict)
           assert check["CFBundleExecutable"] == "LiveMixer"
           assert check["UIDeviceFamily"] == [1, 2]
           assert check["MinimumOSVersion"] == "9.0"
           assert check["UIRequiredDeviceCapabilities"] == ["armv7"]
-
           print("INFO.PLIST REPARADO Y NORMALIZADO CORRECTAMENTE")
           print("Bundle ID:", check["CFBundleIdentifier"])
           PY
-
           test -s "$TARGET"
 
       - name: Crear iconos de LiveMixer
@@ -295,58 +276,32 @@ jobs:
           from PIL import Image, ImageDraw
           import plistlib
           import os
-
           app = "Payload/LiveMixer.app"
           os.makedirs(app, exist_ok=True)
-
           for size in [76, 152]:
               img = Image.new("RGB", (size, size))
               px = img.load()
-
               for y in range(size):
                   for x in range(size):
                       t = y / size
                       px[x, y] = (15, int(25 + 30*t), int(55 + 65*t))
-
               d = ImageDraw.Draw(img)
               m = int(size * 0.12)
-
-              d.rounded_rectangle(
-                  (m, m, size-m, size-m),
-                  radius=int(size*0.16),
-                  outline=(50, 210, 255),
-                  width=max(2, size//38)
-              )
-
+              d.rounded_rectangle((m, m, size-m, size-m), radius=int(size*0.16), outline=(50, 210, 255), width=max(2, size//38))
               for x, h in [(0.29,0.55),(0.42,0.35),(0.55,0.68),(0.68,0.43)]:
                   cx = int(size*x)
                   top = int(size*(0.75-h))
                   bottom = int(size*0.75)
-                  d.rounded_rectangle(
-                      (cx-size*0.035,top,cx+size*0.035,bottom),
-                      radius=max(2,size//30),
-                      fill=(40,220,255)
-                  )
-
+                  d.rounded_rectangle((cx-size*0.035,top,cx+size*0.035,bottom), radius=max(2,size//30), fill=(40,220,255))
               img.save(f"{app}/AppIcon{size}x{size}~ipad.png")
-
           path = f"{app}/Info.plist"
-
           with open(path, "rb") as f:
               info = plistlib.load(f)
-
           icons = ["AppIcon76x76~ipad", "AppIcon152x152~ipad"]
-
           info["CFBundleIconFiles"] = icons
-          info["CFBundleIcons"] = {
-              "CFBundlePrimaryIcon": {
-                  "CFBundleIconFiles": icons
-              }
-          }
-
+          info["CFBundleIcons"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": icons}}
           with open(path, "wb") as f:
               plistlib.dump(info, f, fmt=plistlib.FMT_XML)
-
           print("Iconos creados correctamente")
           PY
 
@@ -355,18 +310,15 @@ jobs:
           set -e
           BIN="Payload/LiveMixer.app/LiveMixer"
           chmod 755 "$BIN"
-
           if git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid && (cd /tmp/ldid && make -j"$(nproc)") && [ -x /tmp/ldid/ldid ]; then
             LDID=/tmp/ldid/ldid
           else
             sudo apt-get install -y ldid
             LDID=$(command -v ldid)
           fi
-
           test -x "$LDID"
           "$LDID" -S "$BIN"
           "$LDID" -h "$BIN" || true
-
           echo "Firma ad-hoc aplicada"
           ls -l "$BIN"
 
@@ -376,35 +328,25 @@ jobs:
           BIN="Payload/LiveMixer.app/LiveMixer"
           test -s "$BIN"
           file "$BIN"
-
           python3 - <<'PY'
           import struct
           import sys
-
           with open("Payload/LiveMixer.app/LiveMixer", "rb") as f:
               data = f.read(12)
-
           if len(data) < 12:
               sys.exit("ERROR: ejecutable incompleto")
-
           magic, cpu, subtype = struct.unpack("<III", data)
-
           print("Magic:", hex(magic))
           print("CPU:", cpu)
           print("Subtype:", subtype)
-
           if magic != 0xfeedface:
               sys.exit("ERROR: no es Mach-O de 32 bits")
-
           if cpu != 12:
               sys.exit("ERROR: no es ARM")
-
           if (subtype & 0xff) != 9:
               sys.exit("ERROR: no corresponde a ARMv7")
-
           print("VERIFICACION ARMv7 CORRECTA")
           PY
-
           python3 - <<'PY'
           import plistlib
           with open("Payload/LiveMixer.app/Info.plist", "rb") as f:
@@ -460,3 +402,5 @@ jobs:
           name: LiveMixer-IPA
           path: LiveMixer.ipa
           if-no-files-found: error
+
+# Comentario inocuo para disparar una nueva compilacion desde main.
