@@ -216,17 +216,19 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             [col addSubview:lblDual];
 
             self.recordButton = [UIButton buttonWithType:UIButtonTypeCustom];
-            self.recordButton.frame = CGRectMake(16, 174, colW - 32, 48);
+            self.recordButton.frame = CGRectMake(10, 278, 66, 76);
             self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
             self.recordButton.layer.cornerRadius = 8.0;
-            [self.recordButton setTitle:@"●  GRABAR MP3 256" forState:UIControlStateNormal];
-            self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+            [self.recordButton setTitle:@"● REC\\nMP3 256" forState:UIControlStateNormal];
+            self.recordButton.titleLabel.numberOfLines = 2;
+            self.recordButton.titleLabel.textAlignment = NSTextAlignmentCenter;
+            self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:12];
             [self.recordButton addTarget:self action:@selector(toggleRecording) forControlEvents:UIControlEventTouchUpInside];
             [col addSubview:self.recordButton];
 
             self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 228, colW - 28, 34)];
             self.recordStatusLabel.text = @"LISTO • ESTÉREO";
-            self.recordStatusLabel.font = [UIFont boldSystemFontOfSize:11];
+            self.recordStatusLabel.font = [UIFont boldSystemFontOfSize:10];
             self.recordStatusLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
             self.recordStatusLabel.textAlignment = NSTextAlignmentCenter;
             self.recordStatusLabel.adjustsFontSizeToFitWidth = YES;
@@ -337,7 +339,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         [self.engine stopRecording];
         self.recordButton.enabled = NO;
         self.recordButton.backgroundColor = [UIColor darkGrayColor];
-        [self.recordButton setTitle:@"PROCESANDO MP3…" forState:UIControlStateNormal];
+        [self.recordButton setTitle:@"PROCESANDO…" forState:UIControlStateNormal];
         self.recordStatusLabel.text = @"FINALIZANDO Y CONVIRTIENDO A 256 KBPS";
         return;
     }
@@ -358,7 +360,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 - (void)recordingDidFinish:(NSNotification *)note {
     self.recordButton.enabled = YES;
     self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
-    [self.recordButton setTitle:@"●  GRABAR MP3 256" forState:UIControlStateNormal];
+    [self.recordButton setTitle:@"● REC\\nMP3 256" forState:UIControlStateNormal];
     NSString *path = note.userInfo[@"path"];
     if (path.length) {
         self.recordStatusLabel.text = @"MP3 256 KBPS GUARDADO";
