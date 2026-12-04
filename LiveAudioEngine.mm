@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "LiveDSP.h"
+#import "LiveRecorder.h"
 
 using namespace LiveDSP;
 
@@ -53,6 +54,7 @@ static AudioStreamBasicDescription MakeFloatFormat(Float64 fs, UInt32 channels) 
     float *_inBuf[kMaxInputChannels];// entradas físicas (L, R y las extra si existen)
     float *_auxBuf;                  // canal 3: auxiliar / RCA (propio, no comparte memoria)
     float *_chBuf;                   // salida temporal de cada canal
+    LiveRecorder *_recorder;
 }
 
 static OSStatus RenderCallback(void *inRefCon,
@@ -67,6 +69,7 @@ static OSStatus RenderCallback(void *inRefCon,
 
 - (instancetype)init {
     if (self = [super init]) {
+        _recorder = [[LiveRecorder alloc] init];
         _fs = 44100.0f;
         _inChannels = 2;
         _running = NO;
@@ -364,6 +367,8 @@ static OSStatus RenderCallback(void *inRefCon,
         }
     }
     _masterPeak.store(mPeak);
+    // Captura la mezcla estéreo FINAL: después del EQ, fader máster y soft clip.
+    if (_recorder.isRecording) [_recorder appendLeft:out1 right:(out2 ? out2 : out1) frames:frames];
     return noErr;
 }
 
@@ -541,6 +546,13 @@ static OSStatus RenderCallback(void *inRefCon,
 }
 - (float)masterEQBandGainDB:(NSInteger)band { return (band >= 0 && band < 3) ? _masterEQDB[band].load() : 0.0f; }
 - (float)masterPeakLevel { return _masterPeak.load(); }
+
+- (BOOL)startRecording:(NSError **)error {
+    if (!_recorder) _recorder = [[LiveRecorder alloc] init];
+    return [_recorder startAtSampleRate:_fs error:error];
+}
+- (void)stopRecording { [_recorder stop]; }
+- (BOOL)isRecording { return _recorder.isRecording; }
 
 #pragma mark - Persistencia
 
