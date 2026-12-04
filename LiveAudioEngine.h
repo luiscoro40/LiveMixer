@@ -26,6 +26,9 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 @property (nonatomic, readonly) BOOL isHardwareConnected;
 @property (nonatomic, readonly) double sampleRate;
 @property (nonatomic, readonly) NSInteger inputChannelCount;
+@property (nonatomic, readonly) NSInteger maximumInputChannelCount;
+@property (nonatomic, readonly) NSInteger sessionInputChannelCount;
+- (float)rawInputPeakLevel:(NSInteger)channel;
 
 - (BOOL)startEngine;
 - (void)stopEngine;
