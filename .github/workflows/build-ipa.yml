@@ -175,7 +175,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p vendor
-          curl -fL --retry 3 "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz" -o /tmp/lame.tar.gz
+          curl -fL --retry 3 "https://download.videolan.org/pub/contrib/lame/lame-3.100.tar.gz" -o /tmp/lame.tar.gz
+          echo "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  /tmp/lame.tar.gz" | sha256sum -c -
           tar -xzf /tmp/lame.tar.gz -C vendor
           mv vendor/lame-3.100 vendor/lame
           export THEOS=$HOME/theos
