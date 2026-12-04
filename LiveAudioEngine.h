@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+FOUNDATION_EXPORT NSString * const LiveRecorderDidFinishNotification;
 
 typedef NS_ENUM(NSInteger, OutputRoute) {
     OutputRoute1 = 0,
