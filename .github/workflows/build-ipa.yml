@@ -271,6 +271,7 @@ jobs:
           data.setdefault("CFBundleVersion", "1")
           data.setdefault("CFBundleShortVersionString", "1.0")
           data["CFBundlePackageType"] = "APPL"
+          data["UIFileSharingEnabled"] = True
           data["CFBundleInfoDictionaryVersion"] = "6.0"
           data["LSRequiresIPhoneOS"] = True
           data["MinimumOSVersion"] = "9.0"
