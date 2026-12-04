@@ -45,7 +45,7 @@
                              (long)self.engine.sessionInputChannelCount,
                              (long)self.engine.inputChannelCount];
     self.statusLabel.font = [UIFont boldSystemFontOfSize:12];
-    self.statusLabel.frame = CGRectMake(12, 7, 390, 30);
+    self.statusLabel.frame = CGRectMake(12, 7, 320, 30);
     [topBar addSubview:self.statusLabel];
 
     self.rawStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(690, 7, 325, 30)];
