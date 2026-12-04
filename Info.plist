@@ -82,6 +82,9 @@
         <string>audio</string>
     </array>
 
+    <key>UIFileSharingEnabled</key>
+    <true/>
+
     <key>NSMicrophoneUsageDescription</key>
     <string>Acceso a entradas de audio del Behringer iStudio iS202</string>
 
