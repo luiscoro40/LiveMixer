@@ -6,6 +6,7 @@
 @property (nonatomic, strong) NSMutableArray<UIProgressView *> *meters;
 @property (nonatomic, strong) NSMutableArray<UILabel *> *dbLabels;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UILabel *rawStatusLabel;
 @property (nonatomic, assign) NSInteger activeEffectChannel;
 @property (nonatomic, strong) UIView *modalOverlay;
 @end
@@ -39,8 +40,20 @@
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 8, 320, 30)];
     self.statusLabel.font = [UIFont boldSystemFontOfSize:14];
     self.statusLabel.textColor = [UIColor colorWithRed:0.2 green:0.9 blue:0.4 alpha:1.0];
-    self.statusLabel.text = [NSString stringWithFormat:@"iS202 • ENTRADA %ldCH • 44.1 kHz", (long)self.engine.inputChannelCount];
+    self.statusLabel.text = [NSString stringWithFormat:@"ENTRADAS: MAX %ld / SESIÓN %ld / REMOTEIO %ld",
+                             (long)self.engine.maximumInputChannelCount,
+                             (long)self.engine.sessionInputChannelCount,
+                             (long)self.engine.inputChannelCount];
+    self.statusLabel.font = [UIFont boldSystemFontOfSize:12];
+    self.statusLabel.frame = CGRectMake(12, 7, 390, 30);
     [topBar addSubview:self.statusLabel];
+
+    self.rawStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(690, 7, 325, 30)];
+    self.rawStatusLabel.font = [UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightMedium];
+    self.rawStatusLabel.textColor = [UIColor colorWithRed:0.25 green:0.9 blue:0.6 alpha:1.0];
+    self.rawStatusLabel.textAlignment = NSTextAlignmentRight;
+    self.rawStatusLabel.text = @"RAW 1:0 2:0 3:0 4:0";
+    [topBar addSubview:self.rawStatusLabel];
 
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(340, 8, 344, 30)];
     title.font = [UIFont boldSystemFontOfSize:17];
@@ -243,6 +256,9 @@
         self.meters[i].progress = MIN(1.0f, [self.engine channelPeakLevel:i] * 1.4f);
     }
     self.meters[3].progress = MIN(1.0f, [self.engine masterPeakLevel] * 1.4f);
+    self.rawStatusLabel.text = [NSString stringWithFormat:@"RAW 1:%.2f 2:%.2f 3:%.2f 4:%.2f",
+                                [self.engine rawInputPeakLevel:0], [self.engine rawInputPeakLevel:1],
+                                [self.engine rawInputPeakLevel:2], [self.engine rawInputPeakLevel:3]];
 }
 
 - (void)openChannelEffects:(UIButton *)sender {
