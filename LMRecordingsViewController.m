@@ -191,9 +191,16 @@
 + (void)load {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        Method original = class_getInstanceMethod(self, @selector(viewDidLoad));
-        Method replacement = class_getInstanceMethod(self, @selector(lm_viewDidLoad));
-        method_exchangeImplementations(original, replacement);
+        SEL originalSelector = @selector(viewDidLoad);
+        SEL replacementSelector = @selector(lm_viewDidLoad);
+        Method original = class_getInstanceMethod(self, originalSelector);
+        Method replacement = class_getInstanceMethod(self, replacementSelector);
+        BOOL added = class_addMethod(self, originalSelector, method_getImplementation(replacement), method_getTypeEncoding(original));
+        if (added) {
+            class_replaceMethod(self, replacementSelector, method_getImplementation(original), method_getTypeEncoding(original));
+        } else {
+            method_exchangeImplementations(original, replacement);
+        }
     });
 }
 
