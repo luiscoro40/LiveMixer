@@ -1,36 +1,16 @@
-LIVEMIXER — REVISION Y CAMBIOS
+LiveMixer – revisión de captura discreta de entradas
 
-Proyecto: LiveMixer para iPad 2 / iOS 9.3.5 / ARMv7.
+Cambios de esta revisión:
+- La app solicita 4 canales de entrada a AVAudioSession para intentar capturar MIC 1, MIC/LINE 2 y AUX RCA L/R como señales discretas.
+- Comprueba el formato de entrada negociado por RemoteIO y usa el número real de canales.
+- Si el driver expone 4 canales, el canal RCA toma exclusivamente los canales 3 y 4, con selector L, R o L+R mono.
+- Si el driver expone 3 canales, el tercer canal se trata como RCA mono independiente.
+- Si el driver expone solo 1 o 2 canales, el canal RCA queda en silencio. Ya no se reutilizan las entradas de micrófono como una falsa señal RCA.
+- La interfaz indica si iOS está exponiendo 4 canales discretos, 3 canales o si el RCA no está disponible como entrada discreta.
+- Se registran en NSLog los canales máximos, preferencia solicitada, canales negociados y errores de formato RemoteIO.
 
-Cambios incluidos:
-1. Corregida la reserva de AudioBufferList en LiveAudioEngine.mm. Antes se reservaba un solo AudioBuffer y se escribía un segundo fuera del espacio reservado. Ahora se usa una estructura con dos AudioBuffer completos.
-2. Añadidos interruptores independientes de EQ y REVERB para cada uno de los tres canales DSP. Sus estados se guardan y recuperan.
-3. Añadidos presets de EQ: Plano, Voz masculina, Voz femenina, Cálido y Música.
-4. Añadidos estilos de reverb Gran Hall y Concert con valores iniciales.
-5. Los presets personalizados ahora guardan también los estados de EQ y REVERB.
-6. La interfaz presenta tres canales independientes de mezcla: MIC, AUDIO IN y RCA IN.
-7. Cada uno de los tres canales tiene selector propio de destino: SALIDA 1, SALIDA 2 o ambas (1+2).
-8. RCA IN tiene selector de fuente L, R o L+R. La selección L+R se convierte a mono mediante suma promediada, evitando duplicar el nivel.
-9. La selección de fuente RCA se guarda y restaura.
-10. El motor solicita hasta cuatro canales de captura si el iS202 los anuncia: MIC, AUDIO IN, RCA L y RCA R. Si iOS expone menos de cuatro canales, la interfaz lo indica como captura no aislada; no se puede garantizar separación real de las tres fuentes por software si el driver ya las mezcla.
+Límite de validación:
+El proyecto puede solicitar y utilizar hasta cuatro canales, pero la independencia física depende de que el driver del iS202/iOS exponga realmente esos canales al iPad. La compilación no demuestra el número de canales ofrecido por el hardware. Debe verificarse en el iPad mirando el estado superior de la aplicación y probando MIC 1, MIC/LINE 2 y RCA por separado.
 
-LIMITACION IMPORTANTE DE ENTRADAS:
-El código original fijaba RemoteIO en dos canales y procesaba:
-- DSP 1: canal izquierdo capturado.
-- DSP 2: canal derecho capturado.
-- DSP 3: suma mono de izquierdo + derecho.
-Por tanto, en modo de captura de dos canales el tercer strip NO recibe una señal RCA aislada: recibe la suma L+R. Cambiar el nombre del strip no crea una tercera entrada física independiente.
-
-El Behringer iS202 dispone físicamente de dos entradas combo MIC/LINE y una entrada AUX RCA estéreo. La revisión ahora solicita hasta cuatro canales cuando AVAudioSession indica que están disponibles y adapta el AudioBufferList a esa cantidad. La separación MIC / AUDIO IN / RCA solo será real si el iS202 presenta las señales como canales discretos al iPad. Si iOS informa únicamente dos canales, no se pueden separar por software las tres fuentes después de que el hardware las haya mezclado.
-
-PRUEBAS PENDIENTES EN EL IPAD:
-- Compilar con el workflow de GitHub Actions para iOS 9.3.5 ARMv7.
-- Probar MIC, AUDIO IN y RCA por separado, observando qué medidor responde.
-- Si al conectar RCA se mueven los medidores MIC/AUDIO IN o el medidor RCA-SUMA, confirmar que el iS202 entrega una mezcla estéreo y no tres señales aisladas.
-- Probar MIC 1 y MIC 2 para confirmar que desapareció la distorsión del segundo canal.
-- Probar que cada canal permita seleccionar SALIDA 1, SALIDA 2 y 1+2.
-- En RCA, probar L, R y L+R; confirmar que L+R sale como una sola señal mono.
-- Cerrar y abrir la app para verificar que se conserva la selección RCA.
-- Probar los interruptores EQ/REVERB y guardar/cargar presets.
-
-No se afirma que la IPA haya sido compilada ni probada en hardware en esta revisión. El workflow original se conserva sin cambios.
+Criterio de aceptación:
+Con MIC 1 y MIC/LINE 2 conectados y sus faders abajo, subir RCA no debe producir señal de ninguno de los micrófonos. Si el iPad solo reporta 2CH, RCA aparecerá como no disponible y no se mezclará con los micrófonos.

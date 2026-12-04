@@ -6,12 +6,18 @@ typedef NS_ENUM(NSInteger, OutputRoute) {
     OutputRouteBoth = 2
 };
 
+typedef NS_ENUM(NSInteger, RCAInputSelection) {
+    RCAInputLeft = 0,
+    RCAInputRight = 1,
+    RCAInputBothMono = 2
+};
+
 typedef NS_ENUM(NSInteger, ReverbStyle) {
     ReverbStyleRoom = 0,
     ReverbStyleHall = 1,
     ReverbStylePlate = 2,
     ReverbStyleVocal = 3,
-    ReverbStyleGranHall = 4,
+    ReverbStyleLargeHall = 4,
     ReverbStyleConcert = 5
 };
 
@@ -19,14 +25,12 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 
 @property (nonatomic, readonly) BOOL isHardwareConnected;
 @property (nonatomic, readonly) double sampleRate;
+@property (nonatomic, readonly) NSInteger inputChannelCount;
 
 - (BOOL)startEngine;
 - (void)stopEngine;
 
-// Texto del estado real de la ruta de audio (entrada, salida y frecuencia).
-- (NSString *)routeDescription;
-
-// Controles por Canal (0 = Mic/Línea 1, 1 = Mic/Línea 2, 2 = Auxiliar Mono / RCA)
+// Controles por Canal (0 = Mic/Línea 1, 1 = Mic/Línea 2, 2 = Auxiliar Mono)
 - (void)setChannel:(NSInteger)ch enabled:(BOOL)enabled;
 - (BOOL)isChannelEnabled:(NSInteger)ch;
 
@@ -36,30 +40,19 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 - (void)setChannel:(NSInteger)ch route:(OutputRoute)route;
 - (OutputRoute)channelRoute:(NSInteger)ch;
 
-// Interruptores independientes por canal
-- (void)setChannel:(NSInteger)ch eqEnabled:(BOOL)on;
-- (BOOL)isChannelEQEnabled:(NSInteger)ch;
-- (void)setChannel:(NSInteger)ch reverbEnabled:(BOOL)on;
-- (BOOL)isChannelReverbEnabled:(NSInteger)ch;
+// Selección de la fuente RCA del canal 3: L, R o L+R sumados a mono.
+- (void)setRCAInputSelection:(RCAInputSelection)selection;
+- (RCAInputSelection)rcaInputSelection;
 
 - (void)setChannel:(NSInteger)ch eqBand:(NSInteger)band gainDB:(float)db;
 - (float)channel:(NSInteger)ch eqBandGainDB:(NSInteger)band;
+- (void)setChannel:(NSInteger)ch eqEnabled:(BOOL)enabled;
+- (BOOL)channelEQEnabled:(NSInteger)ch;
+- (void)setChannel:(NSInteger)ch reverbEnabled:(BOOL)enabled;
+- (BOOL)channelReverbEnabled:(NSInteger)ch;
 
-// Presets de ecualización: Plano, Voz masculina, Voz femenina, Cálido, Música
-+ (NSArray<NSString *> *)eqPresetNames;
-+ (NSArray<NSNumber *> *)eqPresetGainsAtIndex:(NSInteger)index;
-- (void)setChannel:(NSInteger)ch applyEQPreset:(NSInteger)index;
-// Devuelve el índice del preset que coincide con el EQ actual, o -1 si es personalizado.
-- (NSInteger)matchingEQPresetForChannel:(NSInteger)ch;
-
-// Reverb
-+ (NSArray<NSString *> *)reverbStyleNames;
-// YES para Gran Hall y Concert: al seleccionarlos se aplican sus valores definidos.
-+ (BOOL)reverbStyleHasDefinedValues:(ReverbStyle)style;
 - (void)setChannel:(NSInteger)ch reverbStyle:(ReverbStyle)style;
 - (ReverbStyle)channelReverbStyle:(NSInteger)ch;
-// Selecciona el estilo y, si es Gran Hall o Concert, aplica su duración, mezcla y presencia.
-- (void)setChannel:(NSInteger)ch selectReverbStyleApplyingValues:(ReverbStyle)style;
 
 - (void)setChannel:(NSInteger)ch reverbMix:(float)mix;
 - (float)channelReverbMix:(NSInteger)ch;
