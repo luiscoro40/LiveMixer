@@ -548,6 +548,11 @@ static OSStatus RenderCallback(void *inRefCon,
 - (float)masterPeakLevel { return _masterPeak.load(); }
 
 - (BOOL)startRecording:(NSError **)error {
+    if (_rioUnit == NULL) {
+        if (error) *error = [NSError errorWithDomain:@"LiveMixerRecorder" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"El motor de audio no está iniciado. Revisa el Behringer y vuelve a intentar."}];
+        return NO;
+    }
     if (!_recorder) _recorder = [[LiveRecorder alloc] init];
     return [_recorder startAtSampleRate:_fs error:error];
 }
