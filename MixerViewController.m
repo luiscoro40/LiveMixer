@@ -377,7 +377,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         self.recordStatusLabel.textColor = [UIColor colorWithRed:0.25 green:0.9 blue:0.45 alpha:1.0];
         NSString *name = path.lastPathComponent;
         [self showRecordingAlertWithTitle:@"Grabación lista"
-                                  message:[NSString stringWithFormat:@"%@\\nCarpeta: Grabaciones LiveMixer", name]];
+                                  message:[NSString stringWithFormat:@"%@\nCarpeta: Grabaciones LiveMixer", name]];
     } else {
         self.recordStatusLabel.text = @"ERROR AL CONVERTIR A MP3";
         self.recordStatusLabel.textColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.30 alpha:1.0];
