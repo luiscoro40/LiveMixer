@@ -166,50 +166,100 @@ static OSStatus RenderCallback(void *inRefCon,
 - (NSInteger)inputChannelCount { return _inputChannelCount; }
 
 - (BOOL)startEngine {
+    [self stopEngine];
+
     AVAudioSession *session = [AVAudioSession sharedInstance];
-    NSError *err = nil;
-    [session setCategory:AVAudioSessionCategoryPlayAndRecord
-             withOptions:AVAudioSessionCategoryOptionMixWithOthers
-                   error:&err];
-    [session setPreferredSampleRate:44100.0 error:&err];
-    [session setPreferredIOBufferDuration:256.0 / 44100.0 error:&err];
-    // Solicitar 4 canales discretos (MIC 1, MIC/LINE 2, AUX RCA L y R).
-    // Si el driver del iS202 no los ofrece, registrar la capacidad real:
-    // nunca reutilizar los canales de micrófono como una falsa entrada RCA.
-    NSInteger maxInputChannels = (NSInteger)session.maximumInputNumberOfChannels;
-    if (maxInputChannels < 1) maxInputChannels = 2;
-    NSError *channelRequestError = nil;
-    BOOL requestedFour = [session setPreferredInputNumberOfChannels:4 error:&channelRequestError];
-    if (!requestedFour) {
-        NSInteger fallbackRequest = MIN((NSInteger)4, maxInputChannels);
-        NSError *fallbackError = nil;
-        [session setPreferredInputNumberOfChannels:fallbackRequest error:&fallbackError];
-        if (fallbackError) NSLog(@"LiveMixer: no se pudo fijar cantidad de entradas: %@", fallbackError);
+    NSError *error = nil;
+
+    if (![session setCategory:AVAudioSessionCategoryPlayAndRecord
+                  withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                        error:&error]) {
+        NSLog(@"LiveMixer: no se pudo configurar PlayAndRecord: %@", error);
+        return NO;
     }
-    [session setActive:YES error:&err];
-    if (err) NSLog(@"LiveMixer: error activando AVAudioSession: %@", err);
+
+    error = nil;
+    if (![session setPreferredSampleRate:44100.0 error:&error]) {
+        NSLog(@"LiveMixer: sample rate preferido no aceptado: %@", error);
+    }
+    error = nil;
+    if (![session setPreferredIOBufferDuration:256.0 / 44100.0 error:&error]) {
+        NSLog(@"LiveMixer: buffer preferido no aceptado: %@", error);
+    }
+
+    // Pedir únicamente los canales que el dispositivo declara como máximo.
+    // No fabricar dos canales si iOS informa que no existe entrada disponible.
+    NSInteger maxInputChannels = (NSInteger)session.maximumInputNumberOfChannels;
+    if (!session.inputAvailable || maxInputChannels < 1) {
+        NSLog(@"LiveMixer: iOS no declara una entrada de audio disponible. Route=%@",
+              session.currentRoute.inputs);
+        return NO;
+    }
+    NSInteger requestedChannels = MIN((NSInteger)4, maxInputChannels);
+    error = nil;
+    if (![session setPreferredInputNumberOfChannels:requestedChannels error:&error]) {
+        NSLog(@"LiveMixer: no se pudo solicitar %ld canales: %@",
+              (long)requestedChannels, error);
+    }
+
+    error = nil;
+    if (![session setActive:YES error:&error]) {
+        NSLog(@"LiveMixer: no se pudo activar AVAudioSession: %@", error);
+        return NO;
+    }
+
     _fs = (float)session.sampleRate;
     _inputChannelCount = (NSInteger)session.inputNumberOfChannels;
-    if (_inputChannelCount < 1) _inputChannelCount = MIN((NSInteger)2, maxInputChannels);
-    if (_inputChannelCount > 4) _inputChannelCount = 4;
-    NSLog(@"LiveMixer: AVAudioSession max=%ld actual=%ld preferred4=%@ route=%@",
-          (long)maxInputChannels, (long)_inputChannelCount,
-          requestedFour ? @"YES" : @"NO", session.currentRoute.inputs);
+    if (_inputChannelCount < 1) {
+        NSLog(@"LiveMixer: sesión activa sin canales de entrada. max=%ld route=%@",
+              (long)maxInputChannels, session.currentRoute.inputs);
+        return NO;
+    }
+    _inputChannelCount = MIN((NSInteger)4, _inputChannelCount);
+
+    NSLog(@"LiveMixer: sesión activa; max=%ld, actual=%ld, sampleRate=%.1f, route=%@",
+          (long)maxInputChannels, (long)_inputChannelCount, _fs,
+          session.currentRoute.inputs);
 
     AudioComponentDescription desc = {
         kAudioUnitType_Output, kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0
     };
     AudioComponent comp = AudioComponentFindNext(NULL, &desc);
-    AudioComponentInstanceNew(comp, &_rioUnit);
+    if (!comp) {
+        NSLog(@"LiveMixer: no se encontró RemoteIO");
+        return NO;
+    }
+
+    OSStatus status = AudioComponentInstanceNew(comp, &_rioUnit);
+    if (status != noErr || !_rioUnit) {
+        NSLog(@"LiveMixer: AudioComponentInstanceNew falló: %d", (int)status);
+        _rioUnit = NULL;
+        return NO;
+    }
 
     UInt32 one = 1;
-    AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof(one));
-    AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &one, sizeof(one));
+    status = AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO,
+                                  kAudioUnitScope_Input, 1, &one, sizeof(one));
+    if (status != noErr) {
+        NSLog(@"LiveMixer: no se pudo habilitar entrada RemoteIO: %d", (int)status);
+        [self stopEngine];
+        return NO;
+    }
+
+    status = AudioUnitSetProperty(_rioUnit, kAudioOutputUnitProperty_EnableIO,
+                                  kAudioUnitScope_Output, 0, &one, sizeof(one));
+    if (status != noErr) {
+        NSLog(@"LiveMixer: no se pudo habilitar salida RemoteIO: %d", (int)status);
+        [self stopEngine];
+        return NO;
+    }
 
     AudioStreamBasicDescription inputFormat = {0};
     inputFormat.mSampleRate = _fs;
     inputFormat.mFormatID = kAudioFormatLinearPCM;
-    inputFormat.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
+    inputFormat.mFormatFlags = kAudioFormatFlagIsFloat |
+                               kAudioFormatFlagIsPacked |
+                               kAudioFormatFlagIsNonInterleaved;
     inputFormat.mFramesPerPacket = 1;
     inputFormat.mChannelsPerFrame = (UInt32)_inputChannelCount;
     inputFormat.mBitsPerChannel = 32;
@@ -218,47 +268,61 @@ static OSStatus RenderCallback(void *inRefCon,
 
     AudioStreamBasicDescription outputFormat = inputFormat;
     outputFormat.mChannelsPerFrame = 2;
-    OSStatus inputFormatStatus = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
-                                                       kAudioUnitScope_Output, 1,
-                                                       &inputFormat, sizeof(inputFormat));
-    if (inputFormatStatus != noErr && _inputChannelCount > 2) {
-        // Reintentar con el número de canales que iOS realmente reportó.
-        _inputChannelCount = MIN((NSInteger)2, (NSInteger)session.inputNumberOfChannels);
-        if (_inputChannelCount < 1) _inputChannelCount = 2;
-        inputFormat.mChannelsPerFrame = (UInt32)_inputChannelCount;
-        inputFormatStatus = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
-                                                  kAudioUnitScope_Output, 1,
-                                                  &inputFormat, sizeof(inputFormat));
-    }
-    OSStatus outputFormatStatus = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
-                                                        kAudioUnitScope_Input, 0,
-                                                        &outputFormat, sizeof(outputFormat));
+
+    OSStatus inputFormatStatus = AudioUnitSetProperty(
+        _rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1,
+        &inputFormat, sizeof(inputFormat));
+    OSStatus outputFormatStatus = AudioUnitSetProperty(
+        _rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
+        &outputFormat, sizeof(outputFormat));
+
     if (inputFormatStatus != noErr || outputFormatStatus != noErr) {
-        NSLog(@"LiveMixer: formato RemoteIO no aceptado input=%d output=%d",
-              (int)inputFormatStatus, (int)outputFormatStatus);
-        AudioComponentInstanceDispose(_rioUnit);
-        _rioUnit = NULL;
+        NSLog(@"LiveMixer: formato RemoteIO rechazado; input=%d output=%d canales=%ld",
+              (int)inputFormatStatus, (int)outputFormatStatus, (long)_inputChannelCount);
+        [self stopEngine];
         return NO;
     }
 
-    // Leer el formato negociado por RemoteIO: esta cifra gobierna la captura real.
+    // Verificar el formato de captura realmente aceptado por RemoteIO.
     AudioStreamBasicDescription negotiatedInput = {0};
     UInt32 negotiatedSize = sizeof(negotiatedInput);
-    if (AudioUnitGetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
-                             kAudioUnitScope_Output, 1,
-                             &negotiatedInput, &negotiatedSize) == noErr &&
-        negotiatedInput.mChannelsPerFrame > 0) {
-        _inputChannelCount = MIN((NSInteger)4, (NSInteger)negotiatedInput.mChannelsPerFrame);
+    status = AudioUnitGetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
+                                  kAudioUnitScope_Output, 1,
+                                  &negotiatedInput, &negotiatedSize);
+    if (status != noErr || negotiatedInput.mChannelsPerFrame < 1) {
+        NSLog(@"LiveMixer: no se pudo consultar formato real de entrada: %d", (int)status);
+        [self stopEngine];
+        return NO;
     }
-    NSLog(@"LiveMixer: RemoteIO captura %ld canales discretos", (long)_inputChannelCount);
+    _inputChannelCount = MIN((NSInteger)4, (NSInteger)negotiatedInput.mChannelsPerFrame);
+    NSLog(@"LiveMixer: RemoteIO negociado: %ld canales, flags=0x%08x, bytes/frame=%u",
+          (long)_inputChannelCount, (unsigned int)negotiatedInput.mFormatFlags,
+          (unsigned int)negotiatedInput.mBytesPerFrame);
 
     AURenderCallbackStruct cb = { RenderCallback, (__bridge void *)self };
-    AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof(cb));
+    status = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_SetRenderCallback,
+                                  kAudioUnitScope_Input, 0, &cb, sizeof(cb));
+    if (status != noErr) {
+        NSLog(@"LiveMixer: no se pudo instalar callback de salida: %d", (int)status);
+        [self stopEngine];
+        return NO;
+    }
 
-    AudioUnitInitialize(_rioUnit);
-    return (AudioOutputUnitStart(_rioUnit) == noErr);
+    status = AudioUnitInitialize(_rioUnit);
+    if (status != noErr) {
+        NSLog(@"LiveMixer: AudioUnitInitialize falló: %d", (int)status);
+        [self stopEngine];
+        return NO;
+    }
+
+    status = AudioOutputUnitStart(_rioUnit);
+    if (status != noErr) {
+        NSLog(@"LiveMixer: AudioOutputUnitStart falló: %d", (int)status);
+        [self stopEngine];
+        return NO;
+    }
+    return YES;
 }
-
 - (void)stopEngine {
     if (_rioUnit) {
         AudioOutputUnitStop(_rioUnit);
@@ -292,6 +356,13 @@ static OSStatus RenderCallback(void *inRefCon,
     OSStatus status = AudioUnitRender(_rioUnit, flags, ts, 1, frames,
                                       reinterpret_cast<AudioBufferList *>(&inList));
     if (status != noErr) {
+        static std::atomic<int> renderErrors(0);
+        int count = renderErrors.fetch_add(1);
+        if (count < 5) {
+            NSLog(@"LiveMixer: AudioUnitRender error=%d; buffers=%u channels=%u frames=%u",
+                  (int)status, (unsigned int)inList.mNumberBuffers,
+                  (unsigned int)capturedChannels, (unsigned int)frames);
+        }
         memset(input, 0, sizeof(input));
     }
     float *out1 = (float *)ioData->mBuffers[0].mData;

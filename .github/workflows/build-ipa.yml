@@ -14,6 +14,29 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
+      - name: Empaquetar código fuente completo
+        if: always()
+        run: |
+          set -e
+          rm -f LiveMixer-source.zip
+          zip -r LiveMixer-source.zip . \
+            -x ".git/*" \
+               ".theos/*" \
+               "Payload/*" \
+               "*.ipa" \
+               "LiveMixer-source.zip" \
+               "make-log/*"
+          test -s LiveMixer-source.zip
+          unzip -t LiveMixer-source.zip
+
+      - name: Subir paquete de código fuente
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveMixer-source
+          path: LiveMixer-source.zip
+          if-no-files-found: error
+
       - name: Instalar dependencias
         run: |
           sudo apt-get update
