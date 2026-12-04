@@ -95,7 +95,7 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
 
 - (void)writerThread {
     @autoreleasepool {
-        float block[4096 * 2];
+        short block[4096 * 2];
         for (;;) {
             uint64_t r = _readFrame.load(std::memory_order_relaxed);
             uint64_t w = _writeFrame.load(std::memory_order_acquire);
@@ -104,10 +104,16 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
                 UInt32 count = (UInt32)MIN((uint64_t)4096, available);
                 for (UInt32 i = 0; i < count; ++i) {
                     uint64_t slot = ((r + i) % kRingFrames) * 2;
-                    block[i * 2] = _ring[slot];
-                    block[i * 2 + 1] = _ring[slot + 1];
+                    float left = _ring[slot];
+                    float right = _ring[slot + 1];
+                    if (left > 1.0f) left = 1.0f;
+                    if (left < -1.0f) left = -1.0f;
+                    if (right > 1.0f) right = 1.0f;
+                    if (right < -1.0f) right = -1.0f;
+                    block[i * 2] = (short)(left * 32767.0f);
+                    block[i * 2 + 1] = (short)(right * 32767.0f);
                 }
-                if (_pcmFile) fwrite(block, sizeof(float) * 2, count, _pcmFile);
+                if (_pcmFile) fwrite(block, sizeof(short) * 2, count, _pcmFile);
                 _readFrame.store(r + count, std::memory_order_release);
             } else if (!_active.load(std::memory_order_acquire)) {
                 break;
@@ -134,19 +140,11 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
         lame_set_brate(lame, 256);
         lame_set_quality(lame, 2);
         if (lame_init_params(lame) >= 0) {
-            float fbuf[4096 * 2];
             short sbuf[4096 * 2];
             unsigned char mp3buf[16384];
             size_t got;
             success = YES;
-            while ((got = fread(fbuf, sizeof(float) * 2, 4096, in)) > 0) {
-                size_t samples = got * 2;
-                for (size_t i = 0; i < samples; ++i) {
-                    float v = fbuf[i];
-                    if (v > 1.0f) v = 1.0f;
-                    if (v < -1.0f) v = -1.0f;
-                    sbuf[i] = (short)(v * 32767.0f);
-                }
+            while ((got = fread(sbuf, sizeof(short) * 2, 4096, in)) > 0) {
                 int bytes = lame_encode_buffer_interleaved(lame, sbuf, (int)got, mp3buf, (int)sizeof(mp3buf));
                 if (bytes < 0 || (bytes && fwrite(mp3buf, 1, (size_t)bytes, out) != (size_t)bytes)) { success = NO; break; }
             }
