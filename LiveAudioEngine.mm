@@ -125,6 +125,9 @@ struct ChannelDSP {
     Biquad _masterEQ[3];
     float _fs;
     NSInteger _inputChannelCount;
+    NSInteger _maximumInputChannelCount;
+    NSInteger _sessionInputChannelCount;
+    std::atomic<float> _rawInputPeaks[4];
 }
 
 static inline float dbToLinear(float db) noexcept {
@@ -147,6 +150,10 @@ static OSStatus RenderCallback(void *inRefCon,
         _fs = 44100.0f;
         _masterFaderDB.store(0.0f);
         _masterSmoothGain = 1.0f;
+        _inputChannelCount = 0;
+        _maximumInputChannelCount = 0;
+        _sessionInputChannelCount = 0;
+        for (int i = 0; i < 4; ++i) _rawInputPeaks[i].store(0.0f);
         _masterEQDirty.store(true);
         for (int b = 0; b < 3; ++b) _masterEQDB[b].store(0.0f);
         for (int c = 0; c < kNumChannels; ++c) {
@@ -164,6 +171,12 @@ static OSStatus RenderCallback(void *inRefCon,
 
 - (double)sampleRate { return _fs; }
 - (NSInteger)inputChannelCount { return _inputChannelCount; }
+- (NSInteger)maximumInputChannelCount { return _maximumInputChannelCount; }
+- (NSInteger)sessionInputChannelCount { return _sessionInputChannelCount; }
+- (float)rawInputPeakLevel:(NSInteger)channel {
+    if (channel < 0 || channel >= 4) return 0.0f;
+    return _rawInputPeaks[channel].load();
+}
 
 - (BOOL)startEngine {
     AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -175,13 +188,15 @@ static OSStatus RenderCallback(void *inRefCon,
     [session setPreferredIOBufferDuration:256.0 / 44100.0 error:&err];
     // Solicitar hasta cuatro canales discretos cuando la interfaz los exponga:
     // MIC/LINE 1, MIC/LINE 2 y AUX RCA L/R.
-    NSInteger maxInputChannels = (NSInteger)session.maximumInputNumberOfChannels;
-    NSInteger requestedInputChannels = (maxInputChannels >= 4) ? 4 : maxInputChannels;
+    _maximumInputChannelCount = (NSInteger)session.maximumInputNumberOfChannels;
+    NSInteger requestedInputChannels = _maximumInputChannelCount;
     if (requestedInputChannels < 1) requestedInputChannels = 2;
+    if (requestedInputChannels > 4) requestedInputChannels = 4;
     [session setPreferredInputNumberOfChannels:requestedInputChannels error:&err];
     [session setActive:YES error:&err];
     _fs = (float)session.sampleRate;
-    _inputChannelCount = (NSInteger)session.inputNumberOfChannels;
+    _sessionInputChannelCount = (NSInteger)session.inputNumberOfChannels;
+    _inputChannelCount = _sessionInputChannelCount;
     if (_inputChannelCount < 1) _inputChannelCount = 2;
     if (_inputChannelCount > 4) _inputChannelCount = 4;
 
@@ -207,8 +222,22 @@ static OSStatus RenderCallback(void *inRefCon,
 
     AudioStreamBasicDescription outputFormat = inputFormat;
     outputFormat.mChannelsPerFrame = 2;
-    AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &inputFormat, sizeof(inputFormat));
+    OSStatus inputFormatSetStatus = AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &inputFormat, sizeof(inputFormat));
     AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &outputFormat, sizeof(outputFormat));
+
+    // Leer el formato real negociado por RemoteIO; no asumir que acepta 3 o 4 canales.
+    AudioStreamBasicDescription actualInputFormat = {0};
+    UInt32 actualInputFormatSize = sizeof(actualInputFormat);
+    OSStatus actualFormatStatus = AudioUnitGetProperty(_rioUnit, kAudioUnitProperty_StreamFormat,
+                                                        kAudioUnitScope_Output, 1,
+                                                        &actualInputFormat, &actualInputFormatSize);
+    if (actualFormatStatus == noErr && actualInputFormat.mChannelsPerFrame > 0) {
+        _inputChannelCount = (NSInteger)actualInputFormat.mChannelsPerFrame;
+        if (_inputChannelCount > 4) _inputChannelCount = 4;
+    }
+    NSLog(@"LiveMixer INPUT DIAG max=%ld session=%ld RemoteIO=%ld setStatus=%d getStatus=%d rate=%.1f",
+          (long)_maximumInputChannelCount, (long)_sessionInputChannelCount,
+          (long)_inputChannelCount, (int)inputFormatSetStatus, (int)actualFormatStatus, _fs);
 
     AURenderCallbackStruct cb = { RenderCallback, (__bridge void *)self };
     AudioUnitSetProperty(_rioUnit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof(cb));
@@ -251,6 +280,13 @@ static OSStatus RenderCallback(void *inRefCon,
                                       reinterpret_cast<AudioBufferList *>(&inList));
     if (status != noErr) {
         memset(input, 0, sizeof(input));
+    }
+    for (UInt32 channel = 0; channel < 4; ++channel) {
+        float rawPeak = 0.0f;
+        if (status == noErr && channel < capturedChannels) {
+            for (UInt32 n = 0; n < frames; ++n) rawPeak = std::max(rawPeak, std::fabs(input[channel][n]));
+        }
+        _rawInputPeaks[channel].store(rawPeak);
     }
     const float *inL = input[0];
     const float *inR = (capturedChannels > 1) ? input[1] : input[0];
@@ -296,12 +332,9 @@ static OSStatus RenderCallback(void *inRefCon,
                 // La interfaz expone un solo canal RCA: no existe separación L/R.
                 x = input[2][n];
             } else {
-                // Fallback de captura estéreo de 2 canales. L/R se pueden elegir,
-                // pero la separación física de MIC/AUDIO/RCA depende del driver.
-                int rcaMode = _channels[2].rcaSelection.load();
-                if (rcaMode == RCAInputLeft) x = inL[n];
-                else if (rcaMode == RCAInputRight) x = inR[n];
-                else x = 0.5f * (inL[n] + inR[n]);
+                // No fabricar una tercera entrada duplicando o sumando las dos primeras.
+                // Con solo dos canales digitales, AUX no está demostrado como fuente separada.
+                x = 0.0f;
             }
 
             if (ch.eqEnabled.load()) {
