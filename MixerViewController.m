@@ -215,25 +215,8 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             lblDual.layer.cornerRadius = 6.0;
             [col addSubview:lblDual];
 
-            self.recordButton = [UIButton buttonWithType:UIButtonTypeCustom];
-            self.recordButton.frame = CGRectMake(10, 278, 66, 76);
-            self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
-            self.recordButton.layer.cornerRadius = 8.0;
-            [self.recordButton setTitle:@"● REC\nMP3 256" forState:UIControlStateNormal];
-            self.recordButton.titleLabel.numberOfLines = 2;
-            self.recordButton.titleLabel.textAlignment = NSTextAlignmentCenter;
-            self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-            [self.recordButton addTarget:self action:@selector(toggleRecording) forControlEvents:UIControlEventTouchUpInside];
-            [col addSubview:self.recordButton];
-
-            self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 360, 70, 58)];
-            self.recordStatusLabel.numberOfLines = 3;
-            self.recordStatusLabel.text = @"LISTO • ESTÉREO";
-            self.recordStatusLabel.font = [UIFont boldSystemFontOfSize:10];
-            self.recordStatusLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
-            self.recordStatusLabel.textAlignment = NSTextAlignmentCenter;
-            self.recordStatusLabel.adjustsFontSizeToFitWidth = YES;
-            [col addSubview:self.recordStatusLabel];
+            // La grabación se controla desde el botón único del pie del máster.
+            self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         }
 
         UISlider *fader = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 380, 44)];
@@ -280,13 +263,14 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             [btnFX addTarget:self action:@selector(openChannelEffects:) forControlEvents:UIControlEventTouchUpInside];
             [col addSubview:btnFX];
         } else {
-            UILabel *lblNoRev = [[UILabel alloc] initWithFrame:CGRectMake(16, 616, colW - 32, 64)];
-            lblNoRev.text = @"MÁSTER GENERAL\nSIN REVERB";
-            lblNoRev.numberOfLines = 2;
-            lblNoRev.font = [UIFont boldSystemFontOfSize:13];
-            lblNoRev.textColor = [UIColor lightGrayColor];
-            lblNoRev.textAlignment = NSTextAlignmentCenter;
-            [col addSubview:lblNoRev];
+            self.recordButton = [UIButton buttonWithType:UIButtonTypeCustom];
+            self.recordButton.frame = CGRectMake(16, 616, colW - 32, 64);
+            self.recordButton.layer.cornerRadius = 8.0;
+            self.recordButton.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+            [self.recordButton setTitle:@"GRABACIÓN" forState:UIControlStateNormal];
+            self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+            [self.recordButton addTarget:self action:@selector(openRecordingMenu) forControlEvents:UIControlEventTouchUpInside];
+            [col addSubview:self.recordButton];
         }
     }
 }
@@ -346,6 +330,29 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 
 #pragma mark - Grabación MP3 máster
 
+- (void)openRecordingMenu {
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"GRABACIÓN" message:@"Elige una opción." preferredStyle:UIAlertControllerStyleActionSheet];
+    NSString *recordTitle = [self.engine isRecording] ? @"DETENER GRABACIÓN" : @"INICIAR GRABACIÓN";
+    [menu addAction:[UIAlertAction actionWithTitle:recordTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self toggleRecording];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"MIS GRABACIONES" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        Class recordingsClass = NSClassFromString(@"LMRecordingsViewController");
+        UIViewController *list = recordingsClass ? [[recordingsClass alloc] init] : nil;
+        if (!list) {
+            [self showRecordingAlertWithTitle:@"No disponible" message:@"No se pudo abrir la biblioteca de grabaciones."];
+            return;
+        }
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:list];
+        nav.modalPresentationStyle = UIModalPresentationFullScreen;
+        [self presentViewController:nav animated:YES completion:nil];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"CANCELAR" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = self.recordButton;
+    menu.popoverPresentationController.sourceRect = self.recordButton.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
 - (void)toggleRecording {
     if (self.engine.isRecording) {
         [self.engine stopRecording];
@@ -362,15 +369,15 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         return;
     }
     self.recordButton.backgroundColor = [UIColor colorWithRed:0.92 green:0.08 blue:0.10 alpha:1.0];
-    [self.recordButton setTitle:@"■  DETENER GRABACIÓN" forState:UIControlStateNormal];
+    [self.recordButton setTitle:@"● GRABANDO" forState:UIControlStateNormal];
     self.recordStatusLabel.text = @"● GRABANDO MEZCLA ESTÉREO";
     self.recordStatusLabel.textColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.30 alpha:1.0];
 }
 
 - (void)recordingDidFinish:(NSNotification *)note {
     self.recordButton.enabled = YES;
-    self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
-    [self.recordButton setTitle:@"● REC\\nMP3 256" forState:UIControlStateNormal];
+    self.recordButton.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+    [self.recordButton setTitle:@"GRABACIÓN" forState:UIControlStateNormal];
     NSString *path = note.userInfo[@"path"];
     if (path.length) {
         self.recordStatusLabel.text = @"MP3 256 KBPS GUARDADO";
