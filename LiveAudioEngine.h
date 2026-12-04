@@ -74,6 +74,20 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 - (void)setChannel:(NSInteger)ch reverbDecaySec:(float)sec;
 - (float)channelReverbDecaySec:(NSInteger)ch;
 
+
+// Efectos adicionales por canal (botón "+"): Compresor, Limitador, Delay, Puerta de ruido, Pasa-altos, De-esser
++ (NSArray<NSString *> *)effectNames;
++ (NSArray<NSString *> *)effectShortNames;
++ (NSArray<NSString *> *)effectDescriptions;
+// Cada parámetro: @{@"name", @"min", @"max", @"def", @"unit"}
++ (NSArray<NSDictionary *> *)effectParameterInfo:(NSInteger)effect;
+- (void)setChannel:(NSInteger)ch effect:(NSInteger)fx added:(BOOL)added;
+- (BOOL)isChannel:(NSInteger)ch effectAdded:(NSInteger)fx;
+- (void)setChannel:(NSInteger)ch effect:(NSInteger)fx enabled:(BOOL)on;
+- (BOOL)isChannel:(NSInteger)ch effectEnabled:(NSInteger)fx;
+- (void)setChannel:(NSInteger)ch effect:(NSInteger)fx parameter:(NSInteger)p value:(float)v;
+- (float)channel:(NSInteger)ch effect:(NSInteger)fx parameter:(NSInteger)p;
+
 - (float)channelPeakLevel:(NSInteger)ch;
 
 // Controles Máster (Sin Reverb, Salida 1 + 2 simultánea)

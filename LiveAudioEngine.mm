@@ -433,7 +433,7 @@ static OSStatus RenderCallback(void *inRefCon,
 }
 
 + (BOOL)reverbStyleHasDefinedValues:(ReverbStyle)style {
-    return style == ReverbStyleGranHall || style == ReverbStyleConcert;
+    return style >= ReverbStyleRoom && style <= ReverbStyleConcert;   // los 6 estilos traen sus valores
 }
 
 - (void)setChannel:(NSInteger)ch reverbStyle:(ReverbStyle)style {
@@ -446,15 +446,10 @@ static OSStatus RenderCallback(void *inRefCon,
 - (void)setChannel:(NSInteger)ch selectReverbStyleApplyingValues:(ReverbStyle)style {
     if (!CH_OK(ch) || style < ReverbStyleRoom || style > ReverbStyleConcert) return;
     ChannelDSP &c = _channels[ch];
-    if (style == ReverbStyleGranHall) {
-        c.revDecaySec.store(kGranHallDefaults.decaySec);
-        c.revMix.store(kGranHallDefaults.mix);
-        c.revPresenceDB.store(kGranHallDefaults.presenceDB);
-    } else if (style == ReverbStyleConcert) {
-        c.revDecaySec.store(kConcertDefaults.decaySec);
-        c.revMix.store(kConcertDefaults.mix);
-        c.revPresenceDB.store(kConcertDefaults.presenceDB);
-    }
+    const ReverbDefaults &d = kReverbDefaults[style];
+    c.revDecaySec.store(d.decaySec);
+    c.revMix.store(d.mix);
+    c.revPresenceDB.store(d.presenceDB);
     c.revStyle.store((int)style);
     c.revDirty.store(true);
 }
@@ -473,6 +468,66 @@ static OSStatus RenderCallback(void *inRefCon,
     _channels[ch].revDirty.store(true);   // la ganancia de realimentación se recalcula solo al cambiar
 }
 - (float)channelReverbDecaySec:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].revDecaySec.load() : 1.4f; }
+#pragma mark - Efectos adicionales (botón "+")
+
++ (NSArray<NSString *> *)effectNames {
+    return @[@"Compresor", @"Limitador", @"Delay", @"Puerta de ruido", @"Pasa-altos", @"De-esser"];
+}
+
++ (NSArray<NSString *> *)effectShortNames {
+    return @[@"COMP", @"LIMIT", @"DELAY", @"PUERTA", @"LOW CUT", @"DE-ESS"];
+}
+
++ (NSArray<NSString *> *)effectDescriptions {
+    return @[@"nivela el volumen de la voz",
+             @"evita que la señal sature",
+             @"eco con repeticiones",
+             @"silencia el ruido de fondo",
+             @"corta graves y golpes",
+             @"suaviza las \"s\" fuertes"];
+}
+
++ (NSArray<NSDictionary *> *)effectParameterInfo:(NSInteger)effect {
+    if (effect < 0 || effect >= kNumFX) return @[];
+    const FXInfo &info = kFXInfo[effect];
+    NSMutableArray<NSDictionary *> *arr = [NSMutableArray arrayWithCapacity:info.numParams];
+    for (int k = 0; k < info.numParams; ++k) {
+        const FXParamInfo &q = info.params[k];
+        [arr addObject:@{@"name": [NSString stringWithUTF8String:q.name],
+                         @"min":  @(q.minV),
+                         @"max":  @(q.maxV),
+                         @"def":  @(q.defV),
+                         @"unit": [NSString stringWithUTF8String:q.unit]}];
+    }
+    return arr;
+}
+
+#define FX_OK(ch, fx) (CH_OK(ch) && (fx) >= 0 && (fx) < kNumFX)
+
+- (void)setChannel:(NSInteger)ch effect:(NSInteger)fx added:(BOOL)added {
+    if (!FX_OK(ch, fx)) return;
+    _channels[ch].fxAdded[fx].store(added);
+    if (!added) _channels[ch].fxOn[fx].store(false);     // un efecto quitado no suena
+}
+- (BOOL)isChannel:(NSInteger)ch effectAdded:(NSInteger)fx { return FX_OK(ch, fx) ? _channels[ch].fxAdded[fx].load() : NO; }
+
+- (void)setChannel:(NSInteger)ch effect:(NSInteger)fx enabled:(BOOL)on {
+    if (!FX_OK(ch, fx)) return;
+    _channels[ch].fxOn[fx].store(on && _channels[ch].fxAdded[fx].load());
+}
+- (BOOL)isChannel:(NSInteger)ch effectEnabled:(NSInteger)fx { return FX_OK(ch, fx) ? _channels[ch].fxOn[fx].load() : NO; }
+
+- (void)setChannel:(NSInteger)ch effect:(NSInteger)fx parameter:(NSInteger)p value:(float)v {
+    if (!FX_OK(ch, fx) || p < 0 || p >= kFXInfo[fx].numParams) return;
+    const FXParamInfo &q = kFXInfo[fx].params[p];
+    _channels[ch].fxParam[fx][p].store(clampf(v, q.minV, q.maxV));
+    _channels[ch].fxDirty.store(true);
+}
+- (float)channel:(NSInteger)ch effect:(NSInteger)fx parameter:(NSInteger)p {
+    if (!FX_OK(ch, fx) || p < 0 || p >= kFXInfo[fx].numParams) return 0.0f;
+    return _channels[ch].fxParam[fx][p].load();
+}
+
 - (float)channelPeakLevel:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].peak.load() : 0.0f; }
 
 #pragma mark - Máster
@@ -508,6 +563,13 @@ static OSStatus RenderCallback(void *inRefCon,
         for (int b = 0; b < kNumEQBands; ++b) {
             [ud setFloat:_channels[c].eqDB[b].load() forKey:[NSString stringWithFormat:@"ch%d_eq_%d", c, b]];
         }
+        for (int f = 0; f < kNumFX; ++f) {
+            [ud setBool:_channels[c].fxAdded[f].load() forKey:[NSString stringWithFormat:@"ch%d_fx%d_added", c, f]];
+            [ud setBool:_channels[c].fxOn[f].load() forKey:[NSString stringWithFormat:@"ch%d_fx%d_on", c, f]];
+            for (int k = 0; k < kFXInfo[f].numParams; ++k) {
+                [ud setFloat:_channels[c].fxParam[f][k].load() forKey:[NSString stringWithFormat:@"ch%d_fx%d_p%d", c, f, k]];
+            }
+        }
     }
     [ud synchronize];
 }
@@ -540,6 +602,20 @@ static OSStatus RenderCallback(void *inRefCon,
         ch.revDecaySec.store(clampf([ud floatForKey:[NSString stringWithFormat:@"ch%d_rev_dec", c]], 0.3f, 5.0f));
         for (int b = 0; b < kNumEQBands; ++b) {
             ch.eqDB[b].store(clampf([ud floatForKey:[NSString stringWithFormat:@"ch%d_eq_%d", c, b]], -12.0f, 12.0f));
+        }
+        // Efectos adicionales: si no existen en el estado guardado (versiones anteriores), quedan sin agregar.
+        for (int f = 0; f < kNumFX; ++f) {
+            NSString *addedKey = [NSString stringWithFormat:@"ch%d_fx%d_added", c, f];
+            BOOL added = [ud objectForKey:addedKey] ? [ud boolForKey:addedKey] : NO;
+            ch.fxAdded[f].store(added);
+            ch.fxOn[f].store(added && [ud boolForKey:[NSString stringWithFormat:@"ch%d_fx%d_on", c, f]]);
+            for (int k = 0; k < kFXInfo[f].numParams; ++k) {
+                NSString *pKey = [NSString stringWithFormat:@"ch%d_fx%d_p%d", c, f, k];
+                if ([ud objectForKey:pKey]) {
+                    const FXParamInfo &q = kFXInfo[f].params[k];
+                    ch.fxParam[f][k].store(clampf([ud floatForKey:pKey], q.minV, q.maxV));
+                }
+            }
         }
         ch.markAllDirty();
     }
