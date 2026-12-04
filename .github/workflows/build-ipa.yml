@@ -121,7 +121,7 @@ jobs:
           LD64=$(find "$THEOS/toolchain/linux/iphone" \( -name ld64 -o -name ld64.ld64 \) \( -type f -o -type l \) | head -n 1)
           [ -n "$LD64" ] || { echo "ERROR: ld64 no encontrado"; exit 1; }
           echo "$LD64" > "$HOME/ld64_path.txt"
-          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:${LD_LIBRARY_PATH:-}"
           ldd "$LD64" || true
           "$LD64" -v 2>&1 | head -n 5 || true
 
