@@ -75,47 +75,6 @@ jobs:
             ls "$SDKLIB" | wc -l
           } | tee /tmp/sdk_diag.txt
 
-      - name: Crear stubs del SDK
-        run: |
-          SDK="$HOME/theos/sdks/iPhoneOS9.3.sdk"
-          mkdir -p "$SDK/usr/lib/system"
-          grep -o '/usr/lib/system/[A-Za-z0-9_.+-]*\.dylib' "$SDK/usr/lib/libSystem.B.tbd" | sort -u > /tmp/reexports.txt || true
-          while read -r p; do
-            [ -n "$p" ] || continue
-            base="${p%.dylib}"
-            if [ ! -e "$SDK$p" ] && [ ! -e "$SDK$base.tbd" ]; then
-              printf '%s\n' '---' 'archs: [ armv7, armv7s, arm64 ]' 'platform: ios' "install-name: $p" 'current-version: 1' 'compatibility-version: 1' 'exports:' '  - archs: [ armv7, armv7s, arm64 ]' '    symbols: [ __stub_dummy_symbol ]' '...' > "$SDK$base.tbd"
-            fi
-          done < /tmp/reexports.txt
-
-          # El SDK 9.3 descargado puede traer stubs vacíos para estas dos
-          # bibliotecas reexportadas por libSystem. Declaramos los símbolos
-          # reales usados por LAME para que ld64 pueda enlazar ARMv7.
-          cat > "$SDK/usr/lib/system/libsystem_c.tbd" <<'EOF'
-          ---
-          archs: [ armv7, armv7s, arm64 ]
-          platform: ios
-          install-name: /usr/lib/system/libsystem_c.dylib
-          current-version: 1
-          compatibility-version: 1
-          exports:
-            - archs: [ armv7, armv7s, arm64 ]
-              symbols: [ _memcmp, _strchr, _strncmp, _memcpy, _memmove, _memset ]
-          ...
-          EOF
-          cat > "$SDK/usr/lib/system/libsystem_platform.tbd" <<'EOF'
-          ---
-          archs: [ armv7, armv7s, arm64 ]
-          platform: ios
-          install-name: /usr/lib/system/libsystem_platform.dylib
-          current-version: 1
-          compatibility-version: 1
-          exports:
-            - archs: [ armv7, armv7s, arm64 ]
-              symbols: [ _memset_pattern16 ]
-          ...
-          EOF
-
       - name: Preparar librerias Linux
         run: |
           mkdir -p "$HOME/compat" /tmp/tinfo
