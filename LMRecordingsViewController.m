@@ -40,6 +40,19 @@
 
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"CERRAR" style:UIBarButtonItemStyleDone target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem = done;
+    if (self.navigationController) {
+        self.navigationController.navigationBar.barTintColor = [UIColor colorWithRed:0.035 green:0.055 blue:0.085 alpha:1.0];
+        self.navigationController.navigationBar.tintColor = [UIColor colorWithRed:0.25 green:0.78 blue:0.98 alpha:1.0];
+        self.navigationController.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName:[UIColor colorWithRed:0.91 green:0.95 blue:0.98 alpha:1.0], NSFontAttributeName:[UIFont boldSystemFontOfSize:15.0]};
+        self.navigationController.navigationBar.translucent = NO;
+    }
+    self.view.tintColor = [UIColor colorWithRed:0.20 green:0.72 blue:0.94 alpha:1.0];
+    self.tableView.separatorColor = [UIColor colorWithRed:0.16 green:0.27 blue:0.38 alpha:1.0];
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 14, 0, 14);
+    self.nowPlayingLabel.backgroundColor = [UIColor colorWithRed:0.075 green:0.12 blue:0.18 alpha:1.0];
+    self.nowPlayingLabel.layer.cornerRadius = 7.0;
+    self.nowPlayingLabel.clipsToBounds = YES;
+    self.nowPlayingLabel.font = [UIFont boldSystemFontOfSize:13.0];
     [self reloadRecordings];
 }
 
@@ -75,11 +88,11 @@
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
-        cell.backgroundColor = [UIColor colorWithRed:0.14 green:0.15 blue:0.18 alpha:1.0];
+        cell.backgroundColor = [UIColor colorWithRed:0.075 green:0.105 blue:0.15 alpha:1.0];
         cell.textLabel.textColor = [UIColor whiteColor];
-        cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:14];
         cell.detailTextLabel.textColor = [UIColor lightGrayColor];
-        cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+        cell.selectionStyle = UITableViewCellSelectionStyleGray;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
     NSString *name = self.recordings[indexPath.row];
