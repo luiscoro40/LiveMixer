@@ -65,6 +65,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 
     [self buildTopBar];
     [self buildMixerColumns];
+    [self applyModernAppearance];
     [self refreshStatus];
 
     self.meterTimer = [NSTimer scheduledTimerWithTimeInterval:0.05
@@ -1089,6 +1090,78 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     self.modalOverlay = nil;
     self.fxListView = nil;
     self.fxSlotViews = nil;
+}
+
+
+#pragma mark - Apariencia moderna (solo interfaz; no modifica el motor de audio)
+
+- (UIColor *)lmColorR:(CGFloat)r g:(CGFloat)g b:(CGFloat)b {
+    return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
+}
+
+- (void)styleModernView:(UIView *)view {
+    if ([view isKindOfClass:[UIButton class]]) {
+        UIButton *button = (UIButton *)view;
+        NSString *title = [[button titleForState:UIControlStateNormal] uppercaseString] ?: @"";
+        button.layer.cornerRadius = 7.0;
+        button.layer.borderWidth = 1.0;
+        button.layer.borderColor = [self lmColorR:0.24 g:0.34 b:0.46].CGColor;
+        button.clipsToBounds = YES;
+        button.titleLabel.font = [UIFont boldSystemFontOfSize:12.0];
+        button.titleLabel.adjustsFontSizeToFitWidth = YES;
+        button.titleLabel.minimumScaleFactor = 0.72;
+        if ([title containsString:@"REC"] || [title containsString:@"GRABACIÓN"] || [title containsString:@"DETENER"]) {
+            button.backgroundColor = [self lmColorR:0.66 g:0.13 b:0.20];
+            button.layer.borderColor = [self lmColorR:0.95 g:0.30 b:0.36].CGColor;
+        } else if ([title containsString:@"ENCENDIDO"]) {
+            button.backgroundColor = [self lmColorR:0.08 g:0.48 b:0.39];
+            button.layer.borderColor = [self lmColorR:0.16 g:0.82 b:0.66].CGColor;
+        } else if ([title containsString:@"APAGADO"]) {
+            button.backgroundColor = [self lmColorR:0.31 g:0.20 b:0.25];
+            button.layer.borderColor = [self lmColorR:0.55 g:0.30 b:0.36].CGColor;
+        } else if ([title containsString:@"EQ"]) {
+            button.backgroundColor = [self lmColorR:0.47 g:0.31 b:0.13];
+            button.layer.borderColor = [self lmColorR:0.88 g:0.62 b:0.25].CGColor;
+        } else if ([title containsString:@"EFECTOS"]) {
+            button.backgroundColor = [self lmColorR:0.13 g:0.31 b:0.48];
+            button.layer.borderColor = [self lmColorR:0.25 g:0.60 b:0.84].CGColor;
+        } else if (button.backgroundColor == nil || CGColorGetAlpha(button.backgroundColor.CGColor) < 0.01) {
+            button.backgroundColor = [self lmColorR:0.15 g:0.22 b:0.31];
+        }
+        button.transform = CGAffineTransformMakeScale(0.97, 0.97);
+    } else if ([view isKindOfClass:[UISegmentedControl class]]) {
+        UISegmentedControl *seg = (UISegmentedControl *)view;
+        seg.tintColor = [self lmColorR:0.18 g:0.62 b:0.88];
+        seg.backgroundColor = [self lmColorR:0.10 g:0.15 b:0.22];
+        seg.layer.cornerRadius = 6.0;
+        seg.layer.borderWidth = 1.0;
+        seg.layer.borderColor = [self lmColorR:0.25 g:0.39 b:0.53].CGColor;
+    } else if ([view isKindOfClass:[UISlider class]]) {
+        UISlider *slider = (UISlider *)view;
+        slider.minimumTrackTintColor = [self lmColorR:0.12 g:0.72 b:0.91];
+        slider.maximumTrackTintColor = [self lmColorR:0.25 g:0.31 b:0.39];
+        slider.thumbTintColor = [self lmColorR:0.88 g:0.94 b:0.98];
+    } else if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        if (label.textColor == [UIColor whiteColor] || CGColorEqualToColor(label.textColor.CGColor, [UIColor whiteColor].CGColor)) {
+            label.textColor = [self lmColorR:0.91 g:0.95 b:0.98];
+        }
+    }
+    for (UIView *child in view.subviews) [self styleModernView:child];
+}
+
+- (void)applyModernAppearance {
+    self.view.backgroundColor = [self lmColorR:0.035 g:0.055 b:0.085];
+    for (UIView *child in self.view.subviews) {
+        if (child.frame.size.height <= 50.0 && child.frame.origin.y <= 2.0) {
+            child.backgroundColor = [self lmColorR:0.025 g:0.040 b:0.065];
+        } else if ([child isKindOfClass:[UIView class]] && child.layer.cornerRadius >= 8.0) {
+            child.backgroundColor = [self lmColorR:0.075 g:0.105 b:0.15];
+            child.layer.borderColor = [self lmColorR:0.19 g:0.29 b:0.41].CGColor;
+            child.layer.borderWidth = 1.0;
+        }
+        [self styleModernView:child];
+    }
 }
 
 @end
