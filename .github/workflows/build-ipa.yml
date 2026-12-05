@@ -96,9 +96,9 @@ jobs:
           if [ -n "$CAND" ]; then
             cp -a "$CAND" "$HOME/compat/libtinfo.so.5"
           fi
-          SSL_NAME=$(curl -fsSL "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/" | grep -oE 'libssl1\.1_[^"<>]+_amd64\.deb' | tail -n 1 || true)
+          SSL_NAME=$(curl -fsSL --connect-timeout 10 --max-time 20 --retry 2 "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/" | grep -oE 'libssl1\.1_[^"<>]+_amd64\.deb' | tail -n 1 || true)
           if [ -n "$SSL_NAME" ]; then
-            curl -fL "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/$SSL_NAME" -o /tmp/tinfo/ssl.deb || true
+            curl -fL --connect-timeout 10 --max-time 30 --retry 2 "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/$SSL_NAME" -o /tmp/tinfo/ssl.deb || true
             if [ -s /tmp/tinfo/ssl.deb ]; then
               mkdir -p /tmp/tinfo/xssl
               dpkg -x /tmp/tinfo/ssl.deb /tmp/tinfo/xssl || true
@@ -112,7 +112,7 @@ jobs:
       - name: Instalar toolchain iOS
         run: |
           export THEOS=$HOME/theos
-          curl -fL --retry 3 -o /tmp/ios-toolchain.tar.lzma "https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
+          curl -fL --retry 5 --retry-all-errors --retry-delay 2 -o /tmp/ios-toolchain.tar.lzma "https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma"
           TMP=$(mktemp -d)
           tar --lzma -xf /tmp/ios-toolchain.tar.lzma -C "$TMP"
           TCDIR=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)
@@ -121,7 +121,7 @@ jobs:
           LD64=$(find "$THEOS/toolchain/linux/iphone" \( -name ld64 -o -name ld64.ld64 \) \( -type f -o -type l \) | head -n 1)
           [ -n "$LD64" ] || { echo "ERROR: ld64 no encontrado"; exit 1; }
           echo "$LD64" > "$HOME/ld64_path.txt"
-          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:${LD_LIBRARY_PATH:-}"
           ldd "$LD64" || true
           "$LD64" -v 2>&1 | head -n 5 || true
 
@@ -175,12 +175,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p vendor
-          curl -fL --retry 3 "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz" -o /tmp/lame.tar.gz
+          curl -fL --retry 3 "https://download.videolan.org/pub/contrib/lame/lame-3.100.tar.gz" -o /tmp/lame.tar.gz
+          echo "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  /tmp/lame.tar.gz" | sha256sum -c -
           tar -xzf /tmp/lame.tar.gz -C vendor
           mv vendor/lame-3.100 vendor/lame
           export THEOS=$HOME/theos
           export PATH="$THEOS/toolchain/linux/iphone/bin:$PATH"
-          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:${LD_LIBRARY_PATH:-}"
           SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
           CC="$THEOS/toolchain/linux/iphone/bin/clang"
           cd vendor/lame
@@ -196,7 +197,7 @@ jobs:
       - name: Compilar LiveMixer ARMv7
         run: |
           export THEOS=$HOME/theos
-          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="$HOME/compat:$THEOS/toolchain/linux/iphone/lib:${LD_LIBRARY_PATH:-}"
           export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:$PATH"
           make clean || true
           set +e
@@ -271,6 +272,7 @@ jobs:
           data.setdefault("CFBundleVersion", "1")
           data.setdefault("CFBundleShortVersionString", "1.0")
           data["CFBundlePackageType"] = "APPL"
+          data["UIFileSharingEnabled"] = True
           data["CFBundleInfoDictionaryVersion"] = "6.0"
           data["LSRequiresIPhoneOS"] = True
           data["MinimumOSVersion"] = "9.0"
@@ -294,37 +296,22 @@ jobs:
 
       - name: Crear iconos de LiveMixer
         run: |
+          test -f make_icon.py || { echo "Falta make_icon.py en la raiz del repositorio"; exit 1; }
+          python3 make_icon.py Payload/LiveMixer.app
           python3 - <<'PY'
-          from PIL import Image, ImageDraw
           import plistlib
-          import os
           app = "Payload/LiveMixer.app"
-          os.makedirs(app, exist_ok=True)
-          for size in [76, 152]:
-              img = Image.new("RGB", (size, size))
-              px = img.load()
-              for y in range(size):
-                  for x in range(size):
-                      t = y / size
-                      px[x, y] = (15, int(25 + 30*t), int(55 + 65*t))
-              d = ImageDraw.Draw(img)
-              m = int(size * 0.12)
-              d.rounded_rectangle((m, m, size-m, size-m), radius=int(size*0.16), outline=(50, 210, 255), width=max(2, size//38))
-              for x, h in [(0.29,0.55),(0.42,0.35),(0.55,0.68),(0.68,0.43)]:
-                  cx = int(size*x)
-                  top = int(size*(0.75-h))
-                  bottom = int(size*0.75)
-                  d.rounded_rectangle((cx-size*0.035,top,cx+size*0.035,bottom), radius=max(2,size//30), fill=(40,220,255))
-              img.save(f"{app}/AppIcon{size}x{size}~ipad.png")
           path = f"{app}/Info.plist"
           with open(path, "rb") as f:
               info = plistlib.load(f)
-          icons = ["AppIcon76x76~ipad", "AppIcon152x152~ipad"]
+          icons = ["AppIcon58x58~ipad", "AppIcon76x76~ipad", "AppIcon80x80~ipad",
+                   "AppIcon152x152~ipad", "AppIcon167x167~ipad"]
           info["CFBundleIconFiles"] = icons
           info["CFBundleIcons"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": icons}}
+          info["CFBundleIcons~ipad"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": icons}}
           with open(path, "wb") as f:
               plistlib.dump(info, f, fmt=plistlib.FMT_XML)
-          print("Iconos creados correctamente")
+          print("Iconos registrados en Info.plist")
           PY
 
       - name: Firmar ejecutable con ldid
