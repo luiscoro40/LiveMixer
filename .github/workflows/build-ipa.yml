@@ -204,7 +204,15 @@ jobs:
           echo '== Configuración LAME después del ajuste =='
           grep -nE '^(SUBDIRS|vector_ldadd|libmp3lame_la_DEPENDENCIES|libmp3lame_la_LIBADD)' libmp3lame/Makefile
           grep -q '^SUBDIRS = i386$' libmp3lame/Makefile
-          grep -q '^vector_ldadd =
+          grep -Fqx "vector_ldadd =" libmp3lame/Makefile
+          # LAME 3.100 puede dejar referencias SSE detectadas en el host Linux.
+          # Ese backend x86 no se compila para ARMv7; forzar la ruta C portable.
+          sed -i 's/gfc->init_xrpow_core = init_xrpow_core_sse;/gfc->init_xrpow_core = init_xrpow_core_c;/g' libmp3lame/quantize.c
+          if grep -n 'init_xrpow_core_sse' libmp3lame/quantize.c; then
+            echo "ERROR: quedó una referencia SSE en quantize.c"
+            exit 1
+          fi
+          echo "Backend SSE excluido; se usará la implementación C portable."
           make -C libmp3lame -n all >/tmp/lame-make-dryrun.txt
           echo 'Makefile LAME válido; dependencia vectorial desactivada.'
 
