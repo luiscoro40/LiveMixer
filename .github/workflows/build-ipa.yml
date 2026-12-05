@@ -172,9 +172,17 @@ jobs:
           SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
           CC="$THEOS/toolchain/linux/iphone/bin/clang"
           cd vendor/lame
-          # Generar config.h y Makefiles con el compilador nativo evita que
-          # Autoconf intente enlazar un ejecutable iOS durante su prueba inicial.
-          ./configure --enable-static --disable-shared --disable-frontend --disable-decoder --with-pic
+          # Forzar Autoconf a usar el compilador Linux nativo: el PATH contiene
+          # el clang cruzado de iOS y configure lo estaba seleccionando por error.
+          if ! env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+            PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+            CC=/usr/bin/gcc AR=/usr/bin/ar RANLIB=/usr/bin/ranlib \
+            ./configure --build=x86_64-pc-linux-gnu --host=x86_64-pc-linux-gnu \
+              --enable-static --disable-shared --disable-frontend --disable-decoder --with-pic; then
+            echo "ERROR: configure nativo fallo; diagnostico config.log:"
+            tail -n 100 config.log || true
+            exit 1
+          fi
           # La compilación real sí se hace para ARMv7/iOS 9.
           make clean
           make -j2 CC="$CC" AR=llvm-ar RANLIB=llvm-ranlib \
