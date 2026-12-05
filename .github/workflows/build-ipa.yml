@@ -389,7 +389,7 @@ jobs:
                   x=int(S*(.25+i*.031))
                   h=int(S*(.025+.055*abs(math.sin(i*.72))))
                   d.rounded_rectangle((x-S*.007,mid-h,x+S*.007,mid+h),radius=int(S*.008),fill=(20,205,245))
-              im=im.resize((size,size),Image.Resampling.LANCZOS)
+              im=im.resize((size,size),Image.LANCZOS)
               im.save(f"{app}/AppIcon{size}x{size}~ipad.png",optimize=True)
           for n in (76,152): make_icon(n)
           path=f"{app}/Info.plist"
