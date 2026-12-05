@@ -13,6 +13,7 @@
 @property (nonatomic, strong) UILabel *auxSubtitleLabel;
 @property (nonatomic, strong) UIButton *recordButton;
 @property (nonatomic, strong) UILabel *recordStatusLabel;
+@property (nonatomic, assign) NSInteger lastRecordSecond;
 
 // Panel de efectos
 @property (nonatomic, strong) UIButton *eqToggleButton;
@@ -65,7 +66,6 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 
     [self buildTopBar];
     [self buildMixerColumns];
-    [self applyModernAppearance];
     [self refreshStatus];
 
     self.meterTimer = [NSTimer scheduledTimerWithTimeInterval:0.05
@@ -133,11 +133,20 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         : [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:1.0];
 }
 
-// El canal 3 se rotula según lo que el hardware entrega de verdad.
+// El canal 3 se rotula según lo que el hardware entrega de verdad. Siempre es MONO y se puede
+// mandar a la salida 1, a la 2 o a las dos con el selector de ruta.
 - (void)updateAuxLabels {
-    BOOL independent = self.engine.auxIsIndependent;
-    self.auxTitleLabel.text = independent ? @"RCA / AUX" : @"SUMA 1 + 2 (MONO)";
-    self.auxSubtitleLabel.text = independent ? @"ENTRADA PROPIA (3-4)" : @"L+R DE LAS ENTRADAS 1 Y 2";
+    NSInteger n = self.engine.inputChannelCount;
+    if (n >= 4) {
+        self.auxTitleLabel.text = @"RCA / AUX (MONO)";
+        self.auxSubtitleLabel.text = @"ENTRADAS 3 + 4 → MONO";
+    } else if (n == 3) {
+        self.auxTitleLabel.text = @"RCA / AUX (MONO)";
+        self.auxSubtitleLabel.text = @"ENTRADA 3";
+    } else {
+        self.auxTitleLabel.text = @"SUMA 1 + 2 (MONO)";
+        self.auxSubtitleLabel.text = @"L+R DE LAS ENTRADAS 1 Y 2";
+    }
 }
 
 - (void)buildMixerColumns {
@@ -216,7 +225,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             lblDual.layer.cornerRadius = 6.0;
             [col addSubview:lblDual];
 
-            // La grabación se controla desde el botón único debajo del fader de Master.
+            // La grabación se controla desde el botón único del pie del máster.
             self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         }
 
@@ -270,6 +279,8 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             self.recordButton.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
             [self.recordButton setTitle:@"GRABACIÓN" forState:UIControlStateNormal];
             self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+            self.recordButton.titleLabel.numberOfLines = 2;
+            self.recordButton.titleLabel.textAlignment = NSTextAlignmentCenter;
             [self.recordButton addTarget:self action:@selector(openRecordingMenu) forControlEvents:UIControlEventTouchUpInside];
             [col addSubview:self.recordButton];
         }
@@ -309,6 +320,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         self.meters[i].progress = MIN(1.0f, [self.engine channelPeakLevel:i] * 1.4f);
     }
     self.meters[3].progress = MIN(1.0f, [self.engine masterPeakLevel] * 1.4f);
+    [self updateRecordButton];
 
     // Cada ~1 s se actualiza el estado de la conexión de audio.
     if (++self.statusTick >= 20) {
@@ -354,14 +366,31 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     [self presentViewController:menu animated:YES completion:nil];
 }
 
+- (NSString *)formatDuration:(NSInteger)secs {
+    if (secs < 0) secs = 0;
+    if (secs >= 3600) {
+        return [NSString stringWithFormat:@"%ld:%02ld:%02ld", (long)(secs / 3600), (long)((secs % 3600) / 60), (long)(secs % 60)];
+    }
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(secs / 60), (long)(secs % 60)];
+}
+
+// Muestra el tiempo grabado en el propio botón (se actualiza una vez por segundo).
+- (void)updateRecordButton {
+    if (!self.engine.isRecording) return;
+    NSInteger secs = (NSInteger)[self.engine recordingElapsedSeconds];
+    if (secs == self.lastRecordSecond) return;
+    self.lastRecordSecond = secs;
+    [self.recordButton setTitle:[NSString stringWithFormat:@"● GRABANDO\n%@", [self formatDuration:secs]]
+                       forState:UIControlStateNormal];
+}
 
 - (void)toggleRecording {
     if (self.engine.isRecording) {
+        // El MP3 se codifica mientras se graba: al detener solo se vacían los últimos segundos.
         [self.engine stopRecording];
         self.recordButton.enabled = NO;
         self.recordButton.backgroundColor = [UIColor darkGrayColor];
-        [self.recordButton setTitle:@"PROCESANDO…" forState:UIControlStateNormal];
-        self.recordStatusLabel.text = @"FINALIZANDO ARCHIVO MP3";
+        [self.recordButton setTitle:@"GUARDANDO…" forState:UIControlStateNormal];
         return;
     }
     NSError *error = nil;
@@ -370,27 +399,27 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
                                   message:(error.localizedDescription ?: @"Comprueba el espacio disponible.")];
         return;
     }
+    self.lastRecordSecond = -1;
     self.recordButton.backgroundColor = [UIColor colorWithRed:0.92 green:0.08 blue:0.10 alpha:1.0];
-    [self.recordButton setTitle:@"■  DETENER GRABACIÓN" forState:UIControlStateNormal];
-    self.recordStatusLabel.text = @"● GRABANDO MEZCLA ESTÉREO";
-    self.recordStatusLabel.textColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.30 alpha:1.0];
+    [self updateRecordButton];
 }
 
 - (void)recordingDidFinish:(NSNotification *)note {
     self.recordButton.enabled = YES;
-    self.recordButton.backgroundColor = [UIColor colorWithRed:0.72 green:0.12 blue:0.14 alpha:1.0];
-    [self.recordButton setTitle:@"● REC\\nMP3 256" forState:UIControlStateNormal];
+    self.recordButton.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+    [self.recordButton setTitle:@"GRABACIÓN" forState:UIControlStateNormal];
     NSString *path = note.userInfo[@"path"];
     if (path.length) {
-        self.recordStatusLabel.text = @"MP3 256 KBPS GUARDADO";
-        self.recordStatusLabel.textColor = [UIColor colorWithRed:0.25 green:0.9 blue:0.45 alpha:1.0];
-        NSString *name = path.lastPathComponent;
-        [self showRecordingAlertWithTitle:@"Grabación lista"
-                                  message:[NSString stringWithFormat:@"%@\nCarpeta: Grabaciones LiveMixer", name]];
+        NSInteger secs = (NSInteger)lround([note.userInfo[@"duration"] doubleValue]);
+        double mb = [note.userInfo[@"bytes"] doubleValue] / (1024.0 * 1024.0);
+        NSString *warning = note.userInfo[@"warning"];
+        NSString *message = [NSString stringWithFormat:@"%@\nDuración %@  •  %.1f MB\nCarpeta: Grabaciones LiveMixer",
+                             path.lastPathComponent, [self formatDuration:secs], mb];
+        if (warning.length) message = [message stringByAppendingFormat:@"\n\n⚠︎ %@", warning];
+        [self showRecordingAlertWithTitle:(warning.length ? @"Grabación guardada (con aviso)" : @"Grabación lista")
+                                  message:message];
     } else {
-        self.recordStatusLabel.text = @"ERROR AL CONVERTIR A MP3";
-        self.recordStatusLabel.textColor = [UIColor colorWithRed:1.0 green:0.35 blue:0.30 alpha:1.0];
-        [self showRecordingAlertWithTitle:@"Error de grabación"
+        [self showRecordingAlertWithTitle:@"Grabación"
                                   message:(note.userInfo[@"error"] ?: @"No se pudo crear el MP3.")];
     }
 }
@@ -457,18 +486,18 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     NSArray *freqs = @[@"31.5", @"63", @"125", @"250", @"500", @"1k", @"2k", @"4k", @"8k", @"16k"];
     for (int b = 0; b < 10; b++) {
         CGFloat bx = 24 + b * 48;
-        UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 340, 32)];
+        UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 200, 32)];
         s.minimumValue = -12.0f;
         s.maximumValue = 12.0f;
         s.value = [self.engine channel:ch eqBandGainDB:b];
         s.tag = 500 + b;
         s.transform = CGAffineTransformMakeRotation(-M_PI_2);
-        s.center = CGPointMake(bx + 18, 260);
+        s.center = CGPointMake(bx + 18, 190);
         [s addTarget:self action:@selector(eqBandChanged:) forControlEvents:UIControlEventValueChanged];
         [panel addSubview:s];
         [self.eqSliders addObject:s];
 
-        UILabel *fl = [[UILabel alloc] initWithFrame:CGRectMake(bx - 4, 445, 44, 20)];
+        UILabel *fl = [[UILabel alloc] initWithFrame:CGRectMake(bx - 4, 292, 44, 20)];
         fl.text = freqs[b];
         fl.font = [UIFont boldSystemFontOfSize:11];
         fl.textColor = [UIColor lightGrayColor];
@@ -481,7 +510,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     NSArray *presetNames = [LiveAudioEngine eqPresetNames];
     for (NSUInteger i = 0; i < presetNames.count; i++) {
         UIButton *pb = [self makeButton:presetNames[i]
-                                  frame:CGRectMake(24 + i * 97, 478, 93, 40)
+                                  frame:CGRectMake(24 + i * 97, 318, 93, 36)
                                   color:[UIColor colorWithRed:0.22 green:0.26 blue:0.34 alpha:1.0]
                                    size:12
                                  action:@selector(eqPresetTapped:)];
@@ -489,7 +518,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         [panel addSubview:pb];
         [self.eqPresetButtons addObject:pb];
     }
-    self.lblEQPreset = [self makeLabelAt:CGRectMake(24, 526, 480, 22) text:@"" size:13];
+    self.lblEQPreset = [self makeLabelAt:CGRectMake(24, 358, 480, 22) text:@"" size:13];
     self.lblEQPreset.textColor = [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:1.0];
     [panel addSubview:self.lblEQPreset];
 
@@ -781,8 +810,42 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     [self refreshFXUI];
 }
 
+// Mantiene de acuerdo la pantalla y el motor de audio:
+//  - un módulo que apunta a un efecto que ya no está agregado se vacía;
+//  - un efecto agregado (por ejemplo al cargar un preset) que no tiene módulo ocupa el primer espacio libre;
+//  - si no cabe (más de 4), se quita, para que nunca suene algo que no se ve en pantalla.
+- (void)reconcileFXSlots {
+    if (self.fxSlotEffectIDs.count != 4) return;
+    NSInteger ch = self.activeEffectChannel;
+    NSInteger count = (NSInteger)[LiveAudioEngine effectNames].count;
+    BOOL changed = NO;
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSInteger slot = 0; slot < 4; slot++) {
+        NSInteger fx = [self.fxSlotEffectIDs[slot] integerValue];
+        BOOL valid = (fx >= 0 && fx < count && [self.engine isChannel:ch effectAdded:fx] && ![seen containsObject:@(fx)]);
+        if (valid) { [seen addObject:@(fx)]; continue; }
+        if (fx != -1) { self.fxSlotEffectIDs[slot] = @(-1); changed = YES; }
+    }
+    for (NSInteger fx = 0; fx < count; fx++) {
+        if (![self.engine isChannel:ch effectAdded:fx] || [seen containsObject:@(fx)]) continue;
+        NSInteger free = -1;
+        for (NSInteger slot = 0; slot < 4; slot++) {
+            if ([self.fxSlotEffectIDs[slot] integerValue] < 0) { free = slot; break; }
+        }
+        if (free >= 0) {
+            self.fxSlotEffectIDs[free] = @(fx);
+            [seen addObject:@(fx)];
+            changed = YES;
+        } else {
+            [self.engine setChannel:ch effect:fx added:NO];    // sin espacio en pantalla: no puede quedar sonando
+        }
+    }
+    if (changed) [self saveFXSlotAssignments];
+}
+
 - (void)refreshFXUI {
     if (!self.fxSlotViews) return;
+    [self reconcileFXSlots];
     NSInteger ch = self.activeEffectChannel;
     NSArray *names = [LiveAudioEngine effectNames];
     NSArray *descs = [LiveAudioEngine effectDescriptions];
@@ -880,6 +943,9 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         if (i != slot && [self.fxSlotEffectIDs[i] integerValue] == fx) return;
     }
     NSInteger ch = self.activeEffectChannel;
+    // Si el módulo ya tenía otro efecto, ese se quita del audio: antes seguía sonando sin verse.
+    NSInteger previous = [self.fxSlotEffectIDs[slot] integerValue];
+    if (previous >= 0 && previous != fx) [self.engine setChannel:ch effect:previous added:NO];
     [self.engine setChannel:ch effect:fx added:YES];
     [self.engine setChannel:ch effect:fx enabled:YES];
     self.fxSlotEffectIDs[slot] = @(fx);
@@ -902,9 +968,14 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 
 - (void)fxSlotRemove:(UIButton *)sender {
     NSInteger slot = sender.tag - 2100;
+    NSInteger fx = [self.fxSlotEffectIDs[slot] integerValue];
+    // Quitar el módulo también quita el efecto del audio (antes solo se borraba de la pantalla
+    // y el efecto seguía sonando sin poder apagarlo).
+    if (fx >= 0) [self.engine setChannel:self.activeEffectChannel effect:fx added:NO];
     self.fxSlotEffectIDs[slot] = @(-1);
     [self saveFXSlotAssignments];
     [self refreshFXUI];
+    [self scheduleSave];
 }
 
 - (void)fxSlotParamChanged:(UISlider *)sender {
@@ -1098,78 +1169,6 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     self.modalOverlay = nil;
     self.fxListView = nil;
     self.fxSlotViews = nil;
-}
-
-
-#pragma mark - Apariencia moderna (solo interfaz; no modifica el motor de audio)
-
-- (UIColor *)lmColorR:(CGFloat)r g:(CGFloat)g b:(CGFloat)b {
-    return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
-}
-
-- (void)styleModernView:(UIView *)view {
-    if ([view isKindOfClass:[UIButton class]]) {
-        UIButton *button = (UIButton *)view;
-        NSString *title = [[button titleForState:UIControlStateNormal] uppercaseString] ?: @"";
-        button.layer.cornerRadius = 7.0;
-        button.layer.borderWidth = 1.0;
-        button.layer.borderColor = [self lmColorR:0.24 g:0.34 b:0.46].CGColor;
-        button.clipsToBounds = YES;
-        button.titleLabel.font = [UIFont boldSystemFontOfSize:12.0];
-        button.titleLabel.adjustsFontSizeToFitWidth = YES;
-        button.titleLabel.minimumScaleFactor = 0.72;
-        if ([title containsString:@"REC"] || [title containsString:@"GRABACIÓN"] || [title containsString:@"DETENER"]) {
-            button.backgroundColor = [self lmColorR:0.66 g:0.13 b:0.20];
-            button.layer.borderColor = [self lmColorR:0.95 g:0.30 b:0.36].CGColor;
-        } else if ([title containsString:@"ENCENDIDO"]) {
-            button.backgroundColor = [self lmColorR:0.08 g:0.48 b:0.39];
-            button.layer.borderColor = [self lmColorR:0.16 g:0.82 b:0.66].CGColor;
-        } else if ([title containsString:@"APAGADO"]) {
-            button.backgroundColor = [self lmColorR:0.31 g:0.20 b:0.25];
-            button.layer.borderColor = [self lmColorR:0.55 g:0.30 b:0.36].CGColor;
-        } else if ([title containsString:@"EQ"]) {
-            button.backgroundColor = [self lmColorR:0.47 g:0.31 b:0.13];
-            button.layer.borderColor = [self lmColorR:0.88 g:0.62 b:0.25].CGColor;
-        } else if ([title containsString:@"EFECTOS"]) {
-            button.backgroundColor = [self lmColorR:0.13 g:0.31 b:0.48];
-            button.layer.borderColor = [self lmColorR:0.25 g:0.60 b:0.84].CGColor;
-        } else if (button.backgroundColor == nil || CGColorGetAlpha(button.backgroundColor.CGColor) < 0.01) {
-            button.backgroundColor = [self lmColorR:0.15 g:0.22 b:0.31];
-        }
-        button.transform = CGAffineTransformMakeScale(0.97, 0.97);
-    } else if ([view isKindOfClass:[UISegmentedControl class]]) {
-        UISegmentedControl *seg = (UISegmentedControl *)view;
-        seg.tintColor = [self lmColorR:0.18 g:0.62 b:0.88];
-        seg.backgroundColor = [self lmColorR:0.10 g:0.15 b:0.22];
-        seg.layer.cornerRadius = 6.0;
-        seg.layer.borderWidth = 1.0;
-        seg.layer.borderColor = [self lmColorR:0.25 g:0.39 b:0.53].CGColor;
-    } else if ([view isKindOfClass:[UISlider class]]) {
-        UISlider *slider = (UISlider *)view;
-        slider.minimumTrackTintColor = [self lmColorR:0.12 g:0.72 b:0.91];
-        slider.maximumTrackTintColor = [self lmColorR:0.25 g:0.31 b:0.39];
-        slider.thumbTintColor = [self lmColorR:0.88 g:0.94 b:0.98];
-    } else if ([view isKindOfClass:[UILabel class]]) {
-        UILabel *label = (UILabel *)view;
-        if (label.textColor == [UIColor whiteColor] || CGColorEqualToColor(label.textColor.CGColor, [UIColor whiteColor].CGColor)) {
-            label.textColor = [self lmColorR:0.91 g:0.95 b:0.98];
-        }
-    }
-    for (UIView *child in view.subviews) [self styleModernView:child];
-}
-
-- (void)applyModernAppearance {
-    self.view.backgroundColor = [self lmColorR:0.035 g:0.055 b:0.085];
-    for (UIView *child in self.view.subviews) {
-        if (child.frame.size.height <= 50.0 && child.frame.origin.y <= 2.0) {
-            child.backgroundColor = [self lmColorR:0.025 g:0.040 b:0.065];
-        } else if ([child isKindOfClass:[UIView class]] && child.layer.cornerRadius >= 8.0) {
-            child.backgroundColor = [self lmColorR:0.075 g:0.105 b:0.15];
-            child.layer.borderColor = [self lmColorR:0.19 g:0.29 b:0.41].CGColor;
-            child.layer.borderWidth = 1.0;
-        }
-        [self styleModernView:child];
-    }
 }
 
 @end
