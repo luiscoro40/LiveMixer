@@ -185,16 +185,22 @@ jobs:
             tail -n 100 config.log || true
             exit 1
           fi
-          # Evitar los archivos SIMD x86; compilar la implementación C portable.
-          if grep -q 'SUBDIRS = i386 vector' libmp3lame/Makefile; then
-            sed -i 's/SUBDIRS = i386 vector/SUBDIRS = i386/' libmp3lame/Makefile
-          else
-            echo 'ERROR: no se encontró la lista de subdirectorios esperada en LAME'
-            grep -n 'SUBDIRS' libmp3lame/Makefile || true
+          # Excluir SIMD x86 de la compilación ARMv7. No basta con quitar
+          # vector de SUBDIRS: Automake también deja una dependencia explícita
+          # de liblamevectorroutines.la en el Makefile de libmp3lame.
+          grep -n 'vector' libmp3lame/Makefile || true
+          sed -i \
+            -e 's/SUBDIRS = i386 vector/SUBDIRS = i386/' \
+            -e 's|../libmp3lame/vector/liblamevectorroutines.la||g' \
+            -e 's|liblamevectorroutines.la||g' \
+            libmp3lame/Makefile
+          if grep -q 'liblamevectorroutines.la' libmp3lame/Makefile; then
+            echo 'ERROR: sigue existiendo una dependencia SIMD vector en libmp3lame/Makefile'
+            grep -n 'vector\|liblamevectorroutines' libmp3lame/Makefile || true
             exit 1
           fi
-          echo 'LAME ARMv7: implementación C portable seleccionada'
-          grep -n 'SUBDIRS' libmp3lame/Makefile
+          echo 'LAME ARMv7: SIMD x86 excluido; implementación C portable seleccionada'
+          grep -n 'SUBDIRS\|libmp3lame_la_DEPENDENCIES\|libmp3lame_la_LIBADD' libmp3lame/Makefile || true
 
           # La compilación real sí se hace para ARMv7/iOS 9.
           make clean
