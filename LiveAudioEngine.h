@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+FOUNDATION_EXPORT NSString * const LiveRecorderDidFinishNotification;
 
 typedef NS_ENUM(NSInteger, OutputRoute) {
     OutputRoute1 = 0,
@@ -98,6 +99,12 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 - (float)masterEQBandGainDB:(NSInteger)band;
 
 - (float)masterPeakLevel;
+
+// Grabación estéreo de la mezcla máster final a MP3 256 kbps.
+- (BOOL)startRecording:(NSError **)error;
+- (void)stopRecording;
+- (BOOL)isRecording;
+- (NSTimeInterval)recordingElapsedSeconds;
 
 // Persistencia de estado
 - (void)saveCurrentState;

@@ -11,6 +11,9 @@
 @property (nonatomic, assign) NSInteger statusTick;
 @property (nonatomic, strong) UILabel *auxTitleLabel;
 @property (nonatomic, strong) UILabel *auxSubtitleLabel;
+@property (nonatomic, strong) UIButton *recordButton;
+@property (nonatomic, strong) UILabel *recordStatusLabel;
+@property (nonatomic, assign) NSInteger lastRecordSecond;
 
 // Panel de efectos
 @property (nonatomic, strong) UIButton *eqToggleButton;
@@ -29,17 +32,17 @@
 
 // Efectos adicionales (botón "+")
 @property (nonatomic, assign) NSInteger fxSelected;
+@property (nonatomic, assign) NSInteger fxSlotActive;
 @property (nonatomic, strong) UIButton *fxPlusButton;
 @property (nonatomic, strong) UIView *fxListView;
 @property (nonatomic, strong) NSMutableArray<UIButton *> *fxListButtons;
-@property (nonatomic, strong) NSMutableArray<UIButton *> *fxChipButtons;
-@property (nonatomic, strong) UIView *fxDetailView;
-@property (nonatomic, strong) UILabel *fxHintLabel;
-@property (nonatomic, strong) UILabel *fxTitleLabel;
-@property (nonatomic, strong) UIButton *fxOnButton;
-@property (nonatomic, strong) UIButton *fxRemoveButton;
-@property (nonatomic, strong) NSMutableArray<UISlider *> *fxSliders;
-@property (nonatomic, strong) NSMutableArray<UILabel *> *fxParamLabels;
+@property (nonatomic, strong) NSMutableArray<UIView *> *fxSlotViews;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *fxSlotTitleButtons;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *fxSlotOnButtons;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *fxSlotRemoveButtons;
+@property (nonatomic, strong) NSMutableArray<NSMutableArray<UISlider *> *> *fxSlotSliders;
+@property (nonatomic, strong) NSMutableArray<NSMutableArray<UILabel *> *> *fxSlotParamLabels;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *fxSlotEffectIDs;
 @end
 
 @implementation MixerViewController
@@ -75,6 +78,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(flushSave) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(flushSave) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(recordingDidFinish:) name:LiveRecorderDidFinishNotification object:nil];
 }
 
 - (void)dealloc {
@@ -129,11 +133,20 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         : [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:1.0];
 }
 
-// El canal 3 se rotula según lo que el hardware entrega de verdad.
+// El canal 3 se rotula según lo que el hardware entrega de verdad. Siempre es MONO y se puede
+// mandar a la salida 1, a la 2 o a las dos con el selector de ruta.
 - (void)updateAuxLabels {
-    BOOL independent = self.engine.auxIsIndependent;
-    self.auxTitleLabel.text = independent ? @"RCA / AUX" : @"SUMA 1 + 2 (MONO)";
-    self.auxSubtitleLabel.text = independent ? @"ENTRADA PROPIA (3-4)" : @"L+R DE LAS ENTRADAS 1 Y 2";
+    NSInteger n = self.engine.inputChannelCount;
+    if (n >= 4) {
+        self.auxTitleLabel.text = @"RCA / AUX (MONO)";
+        self.auxSubtitleLabel.text = @"ENTRADAS 3 + 4 → MONO";
+    } else if (n == 3) {
+        self.auxTitleLabel.text = @"RCA / AUX (MONO)";
+        self.auxSubtitleLabel.text = @"ENTRADA 3";
+    } else {
+        self.auxTitleLabel.text = @"SUMA 1 + 2 (MONO)";
+        self.auxSubtitleLabel.text = @"L+R DE LAS ENTRADAS 1 Y 2";
+    }
 }
 
 - (void)buildMixerColumns {
@@ -211,6 +224,9 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             lblDual.layer.borderColor = [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:0.5].CGColor;
             lblDual.layer.cornerRadius = 6.0;
             [col addSubview:lblDual];
+
+            // La grabación se controla desde el botón único del pie del máster.
+            self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         }
 
         UISlider *fader = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 380, 44)];
@@ -257,13 +273,16 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             [btnFX addTarget:self action:@selector(openChannelEffects:) forControlEvents:UIControlEventTouchUpInside];
             [col addSubview:btnFX];
         } else {
-            UILabel *lblNoRev = [[UILabel alloc] initWithFrame:CGRectMake(16, 616, colW - 32, 64)];
-            lblNoRev.text = @"MÁSTER GENERAL\nSIN REVERB";
-            lblNoRev.numberOfLines = 2;
-            lblNoRev.font = [UIFont boldSystemFontOfSize:13];
-            lblNoRev.textColor = [UIColor lightGrayColor];
-            lblNoRev.textAlignment = NSTextAlignmentCenter;
-            [col addSubview:lblNoRev];
+            self.recordButton = [UIButton buttonWithType:UIButtonTypeCustom];
+            self.recordButton.frame = CGRectMake(16, 616, colW - 32, 64);
+            self.recordButton.layer.cornerRadius = 8.0;
+            self.recordButton.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+            [self.recordButton setTitle:@"GRABACIÓN" forState:UIControlStateNormal];
+            self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+            self.recordButton.titleLabel.numberOfLines = 2;
+            self.recordButton.titleLabel.textAlignment = NSTextAlignmentCenter;
+            [self.recordButton addTarget:self action:@selector(openRecordingMenu) forControlEvents:UIControlEventTouchUpInside];
+            [col addSubview:self.recordButton];
         }
     }
 }
@@ -301,11 +320,107 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         self.meters[i].progress = MIN(1.0f, [self.engine channelPeakLevel:i] * 1.4f);
     }
     self.meters[3].progress = MIN(1.0f, [self.engine masterPeakLevel] * 1.4f);
+    [self updateRecordButton];
 
     // Cada ~1 s se actualiza el estado de la conexión de audio.
     if (++self.statusTick >= 20) {
         self.statusTick = 0;
         [self refreshStatus];
+    }
+}
+
+
+
+- (void)showRecordingAlertWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"ACEPTAR"
+                                              style:UIAlertActionStyleDefault
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Grabación MP3 máster
+
+- (void)openRecordingMenu {
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"GRABACIÓN" message:@"Elige una opción." preferredStyle:UIAlertControllerStyleActionSheet];
+    NSString *recordTitle = [self.engine isRecording] ? @"DETENER GRABACIÓN" : @"INICIAR GRABACIÓN";
+    [menu addAction:[UIAlertAction actionWithTitle:recordTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self toggleRecording];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"MIS GRABACIONES" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        Class recordingsClass = NSClassFromString(@"LMRecordingsViewController");
+        UIViewController *list = recordingsClass ? [[recordingsClass alloc] init] : nil;
+        if (!list) {
+            [self showRecordingAlertWithTitle:@"No disponible" message:@"No se pudo abrir la biblioteca de grabaciones."];
+            return;
+        }
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:list];
+        nav.modalPresentationStyle = UIModalPresentationFullScreen;
+        [self presentViewController:nav animated:YES completion:nil];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"CANCELAR" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = self.recordButton;
+    menu.popoverPresentationController.sourceRect = self.recordButton.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (NSString *)formatDuration:(NSInteger)secs {
+    if (secs < 0) secs = 0;
+    if (secs >= 3600) {
+        return [NSString stringWithFormat:@"%ld:%02ld:%02ld", (long)(secs / 3600), (long)((secs % 3600) / 60), (long)(secs % 60)];
+    }
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(secs / 60), (long)(secs % 60)];
+}
+
+// Muestra el tiempo grabado en el propio botón (se actualiza una vez por segundo).
+- (void)updateRecordButton {
+    if (!self.engine.isRecording) return;
+    NSInteger secs = (NSInteger)[self.engine recordingElapsedSeconds];
+    if (secs == self.lastRecordSecond) return;
+    self.lastRecordSecond = secs;
+    [self.recordButton setTitle:[NSString stringWithFormat:@"● GRABANDO\n%@", [self formatDuration:secs]]
+                       forState:UIControlStateNormal];
+}
+
+- (void)toggleRecording {
+    if (self.engine.isRecording) {
+        // El MP3 se codifica mientras se graba: al detener solo se vacían los últimos segundos.
+        [self.engine stopRecording];
+        self.recordButton.enabled = NO;
+        self.recordButton.backgroundColor = [UIColor darkGrayColor];
+        [self.recordButton setTitle:@"GUARDANDO…" forState:UIControlStateNormal];
+        return;
+    }
+    NSError *error = nil;
+    if (![self.engine startRecording:&error]) {
+        [self showRecordingAlertWithTitle:@"No se pudo grabar"
+                                  message:(error.localizedDescription ?: @"Comprueba el espacio disponible.")];
+        return;
+    }
+    self.lastRecordSecond = -1;
+    self.recordButton.backgroundColor = [UIColor colorWithRed:0.92 green:0.08 blue:0.10 alpha:1.0];
+    [self updateRecordButton];
+}
+
+- (void)recordingDidFinish:(NSNotification *)note {
+    self.recordButton.enabled = YES;
+    self.recordButton.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+    [self.recordButton setTitle:@"GRABACIÓN" forState:UIControlStateNormal];
+    NSString *path = note.userInfo[@"path"];
+    if (path.length) {
+        NSInteger secs = (NSInteger)lround([note.userInfo[@"duration"] doubleValue]);
+        double mb = [note.userInfo[@"bytes"] doubleValue] / (1024.0 * 1024.0);
+        NSString *warning = note.userInfo[@"warning"];
+        NSString *message = [NSString stringWithFormat:@"%@\nDuración %@  •  %.1f MB\nCarpeta: Grabaciones LiveMixer",
+                             path.lastPathComponent, [self formatDuration:secs], mb];
+        if (warning.length) message = [message stringByAppendingFormat:@"\n\n⚠︎ %@", warning];
+        [self showRecordingAlertWithTitle:(warning.length ? @"Grabación guardada (con aviso)" : @"Grabación lista")
+                                  message:message];
+    } else {
+        [self showRecordingAlertWithTitle:@"Grabación"
+                                  message:(note.userInfo[@"error"] ?: @"No se pudo crear el MP3.")];
     }
 }
 
@@ -348,10 +463,19 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     panel.layer.borderColor = [UIColor colorWithWhite:0.35 alpha:1.0].CGColor;
     [self.modalOverlay addSubview:panel];
 
-    UILabel *hdr = [self makeLabelAt:CGRectMake(20, 12, 700, 34)
+    UILabel *hdr = [self makeLabelAt:CGRectMake(20, 12, 500, 34)
                                 text:[NSString stringWithFormat:@"CANAL %ld — EQ 10 BANDAS Y REVERB", (long)(ch + 1)]
-                                size:18];
+                                size:17];
     [panel addSubview:hdr];
+    [panel addSubview:[self makeButton:@"GUARDAR PRESET" frame:CGRectMake(530, 12, 125, 34)
+                                 color:[UIColor colorWithRed:0.16 green:0.58 blue:0.32 alpha:1.0]
+                                  size:10 action:@selector(saveAndNamePreset)]];
+    [panel addSubview:[self makeButton:@"CARGAR PRESET" frame:CGRectMake(660, 12, 125, 34)
+                                 color:[UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1.0]
+                                  size:10 action:@selector(loadNamedPreset)]];
+    [panel addSubview:[self makeButton:@"VOLVER" frame:CGRectMake(790, 12, 140, 34)
+                                 color:[UIColor colorWithRed:0.75 green:0.22 blue:0.22 alpha:1.0]
+                                  size:12 action:@selector(closeModal)]];
 
     // ---------- EQ ----------
     self.eqToggleButton = [self makeButton:@"EQ" frame:CGRectMake(24, 52, 220, 34)
@@ -362,18 +486,18 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     NSArray *freqs = @[@"31.5", @"63", @"125", @"250", @"500", @"1k", @"2k", @"4k", @"8k", @"16k"];
     for (int b = 0; b < 10; b++) {
         CGFloat bx = 24 + b * 48;
-        UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 340, 32)];
+        UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 200, 32)];
         s.minimumValue = -12.0f;
         s.maximumValue = 12.0f;
         s.value = [self.engine channel:ch eqBandGainDB:b];
         s.tag = 500 + b;
         s.transform = CGAffineTransformMakeRotation(-M_PI_2);
-        s.center = CGPointMake(bx + 18, 260);
+        s.center = CGPointMake(bx + 18, 190);
         [s addTarget:self action:@selector(eqBandChanged:) forControlEvents:UIControlEventValueChanged];
         [panel addSubview:s];
         [self.eqSliders addObject:s];
 
-        UILabel *fl = [[UILabel alloc] initWithFrame:CGRectMake(bx - 4, 445, 44, 20)];
+        UILabel *fl = [[UILabel alloc] initWithFrame:CGRectMake(bx - 4, 292, 44, 20)];
         fl.text = freqs[b];
         fl.font = [UIFont boldSystemFontOfSize:11];
         fl.textColor = [UIColor lightGrayColor];
@@ -386,7 +510,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     NSArray *presetNames = [LiveAudioEngine eqPresetNames];
     for (NSUInteger i = 0; i < presetNames.count; i++) {
         UIButton *pb = [self makeButton:presetNames[i]
-                                  frame:CGRectMake(24 + i * 97, 478, 93, 40)
+                                  frame:CGRectMake(24 + i * 97, 318, 93, 36)
                                   color:[UIColor colorWithRed:0.22 green:0.26 blue:0.34 alpha:1.0]
                                    size:12
                                  action:@selector(eqPresetTapped:)];
@@ -394,7 +518,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         [panel addSubview:pb];
         [self.eqPresetButtons addObject:pb];
     }
-    self.lblEQPreset = [self makeLabelAt:CGRectMake(24, 526, 480, 22) text:@"" size:13];
+    self.lblEQPreset = [self makeLabelAt:CGRectMake(24, 358, 480, 22) text:@"" size:13];
     self.lblEQPreset.textColor = [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:1.0];
     [panel addSubview:self.lblEQPreset];
 
@@ -435,18 +559,6 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     self.sliderDec.minimumValue = 0.3f; self.sliderDec.maximumValue = 5.0f;
     [self.sliderDec addTarget:self action:@selector(reverbDecayChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.sliderDec];
-
-    // Presets guardados por el usuario
-    [panel addSubview:[self makeButton:@"GUARDAR / RENOMBRAR" frame:CGRectMake(24, 566, 232, 44)
-                                 color:[UIColor colorWithRed:0.16 green:0.58 blue:0.32 alpha:1.0]
-                                  size:13 action:@selector(saveAndNamePreset)]];
-    [panel addSubview:[self makeButton:@"CARGAR PRESET" frame:CGRectMake(272, 566, 232, 44)
-                                 color:[UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1.0]
-                                  size:13 action:@selector(loadNamedPreset)]];
-
-    [panel addSubview:[self makeButton:@"VOLVER AL MIXER" frame:CGRectMake(24, 622, 480, 54)
-                                 color:[UIColor colorWithRed:0.75 green:0.22 blue:0.22 alpha:1.0]
-                                  size:15 action:@selector(closeModal)]];
 
     [self buildFXSectionInPanel:panel];
     [self syncEffectsUI];
@@ -580,73 +692,103 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     return [NSString stringWithFormat:@"%.1f %@", value, unit];
 }
 
+- (void)saveFXSlotAssignments {
+    if (self.fxSlotEffectIDs.count != 4) return;
+    NSString *key = [NSString stringWithFormat:@"fx_slots_ch_%ld", (long)self.activeEffectChannel];
+    [[NSUserDefaults standardUserDefaults] setObject:self.fxSlotEffectIDs forKey:key];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
 - (void)buildFXSectionInPanel:(UIView *)panel {
-    self.fxSelected = -1;
     NSInteger count = (NSInteger)[LiveAudioEngine effectNames].count;
 
-    UILabel *title = [self makeLabelAt:CGRectMake(530, 388, 330, 26) text:@"EFECTOS ADICIONALES" size:14];
+    UILabel *title = [self makeLabelAt:CGRectMake(24, 388, 500, 26)
+                                  text:@"4 EFECTOS SIMULTÁNEOS — PANEL 2 × 2" size:14];
     title.textColor = [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:1.0];
     [panel addSubview:title];
 
-    self.fxPlusButton = [self makeButton:@"+" frame:CGRectMake(880, 384, 50, 34)
+    self.fxPlusButton = [self makeButton:@"+ AGREGAR"
+                                   frame:CGRectMake(790, 384, 140, 34)
                                    color:[UIColor colorWithRed:0.16 green:0.58 blue:0.32 alpha:1.0]
-                                    size:26 action:@selector(toggleFXList)];
+                                    size:14 action:@selector(toggleFXList)];
     [panel addSubview:self.fxPlusButton];
 
-    // Fichas de los efectos ya agregados
-    self.fxChipButtons = [NSMutableArray array];
-    NSArray *shortNames = [LiveAudioEngine effectShortNames];
-    for (NSInteger i = 0; i < count; i++) {
-        UIButton *chip = [self makeButton:shortNames[i] frame:CGRectMake(530, 424, 62, 34)
-                                    color:ColorOn() size:11 action:@selector(fxChipTapped:)];
-        chip.tag = 1000 + i;
-        chip.hidden = YES;
-        chip.layer.cornerRadius = 8.0;
-        [panel addSubview:chip];
-        [self.fxChipButtons addObject:chip];
+    self.fxSlotViews = [NSMutableArray array];
+    self.fxSlotTitleButtons = [NSMutableArray array];
+    self.fxSlotOnButtons = [NSMutableArray array];
+    self.fxSlotRemoveButtons = [NSMutableArray array];
+    self.fxSlotSliders = [NSMutableArray array];
+    self.fxSlotParamLabels = [NSMutableArray array];
+
+    NSString *key = [NSString stringWithFormat:@"fx_slots_ch_%ld", (long)self.activeEffectChannel];
+    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:key];
+    self.fxSlotEffectIDs = [NSMutableArray arrayWithCapacity:4];
+    for (NSInteger slot = 0; slot < 4; slot++) {
+        NSInteger fx = (saved.count > slot) ? [saved[slot] integerValue] : -1;
+        if (fx < 0 || fx >= count || ![self.engine isChannel:self.activeEffectChannel effectAdded:fx]) fx = -1;
+        [self.fxSlotEffectIDs addObject:@(fx)];
     }
 
-    // Mini interfaz del efecto seleccionado
-    self.fxDetailView = [[UIView alloc] initWithFrame:CGRectMake(530, 464, 400, 226)];
-    self.fxDetailView.backgroundColor = [UIColor colorWithRed:0.16 green:0.17 blue:0.21 alpha:1.0];
-    self.fxDetailView.layer.cornerRadius = 8.0;
-    [panel addSubview:self.fxDetailView];
+    // Cuatro módulos compactos: todos permanecen visibles y se ajustan de forma independiente.
+    for (NSInteger slot = 0; slot < 4; slot++) {
+        CGFloat x = 24 + (slot % 2) * 456;
+        CGFloat y = 422 + (slot / 2) * 134;
+        UIView *card = [[UIView alloc] initWithFrame:CGRectMake(x, y, 444, 128)];
+        card.backgroundColor = [UIColor colorWithRed:0.16 green:0.17 blue:0.21 alpha:1.0];
+        card.layer.cornerRadius = 8.0;
+        card.layer.borderWidth = 1.0;
+        card.layer.borderColor = [UIColor colorWithWhite:0.34 alpha:1.0].CGColor;
+        [panel addSubview:card];
+        [self.fxSlotViews addObject:card];
 
-    self.fxHintLabel = [self makeLabelAt:CGRectMake(10, 80, 380, 60) text:@"Toca el + para agregar un efecto\na este canal" size:14];
-    self.fxHintLabel.textColor = [UIColor lightGrayColor];
-    self.fxHintLabel.numberOfLines = 2;
-    self.fxHintLabel.textAlignment = NSTextAlignmentCenter;
-    [self.fxDetailView addSubview:self.fxHintLabel];
+        UIButton *choose = [self makeButton:@"＋ ELEGIR EFECTO"
+                                       frame:CGRectMake(8, 5, 198, 28)
+                                       color:[UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0]
+                                        size:12 action:@selector(fxSlotSelectTapped:)];
+        choose.tag = 2200 + slot;
+        [card addSubview:choose];
+        [self.fxSlotTitleButtons addObject:choose];
 
-    self.fxTitleLabel = [self makeLabelAt:CGRectMake(10, 4, 190, 28) text:@"" size:15];
-    [self.fxDetailView addSubview:self.fxTitleLabel];
-    self.fxOnButton = [self makeButton:@"ENCENDIDO" frame:CGRectMake(206, 3, 100, 30)
-                                 color:ColorOn() size:12 action:@selector(toggleFXOn)];
-    [self.fxDetailView addSubview:self.fxOnButton];
-    self.fxRemoveButton = [self makeButton:@"QUITAR" frame:CGRectMake(312, 3, 80, 30)
-                                     color:[UIColor colorWithRed:0.45 green:0.18 blue:0.18 alpha:1.0]
-                                      size:12 action:@selector(removeFX)];
-    [self.fxDetailView addSubview:self.fxRemoveButton];
+        UIButton *on = [self makeButton:@"ENCENDIDO"
+                                  frame:CGRectMake(212, 5, 104, 28)
+                                  color:ColorOn() size:11 action:@selector(fxSlotToggleOn:)];
+        on.tag = 2000 + slot;
+        [card addSubview:on];
+        [self.fxSlotOnButtons addObject:on];
 
-    self.fxSliders = [NSMutableArray array];
-    self.fxParamLabels = [NSMutableArray array];
-    for (int k = 0; k < 5; k++) {
-        CGFloat x = 8 + (k % 2) * 196;
-        CGFloat y = 38 + (k / 2) * 62;
-        UILabel *l = [self makeLabelAt:CGRectMake(x, y, 188, 18) text:@"" size:12];
-        l.adjustsFontSizeToFitWidth = YES;
-        l.minimumScaleFactor = 0.7;
-        [self.fxDetailView addSubview:l];
-        [self.fxParamLabels addObject:l];
-        UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(x, y + 20, 188, 30)];
-        s.tag = 900 + k;
-        [s addTarget:self action:@selector(fxParamChanged:) forControlEvents:UIControlEventValueChanged];
-        [self.fxDetailView addSubview:s];
-        [self.fxSliders addObject:s];
+        UIButton *remove = [self makeButton:@"QUITAR"
+                                      frame:CGRectMake(322, 5, 112, 28)
+                                      color:[UIColor colorWithRed:0.45 green:0.18 blue:0.18 alpha:1.0]
+                                       size:11 action:@selector(fxSlotRemove:)];
+        remove.tag = 2100 + slot;
+        [card addSubview:remove];
+        [self.fxSlotRemoveButtons addObject:remove];
+
+        NSMutableArray *sliders = [NSMutableArray array];
+        NSMutableArray *labels = [NSMutableArray array];
+        for (NSInteger k = 0; k < 5; k++) {
+            NSInteger col = k % 3;
+            NSInteger row = k / 3;
+            CGFloat px = 8 + col * 145;
+            CGFloat py = 38 + row * 42;
+            UILabel *label = [self makeLabelAt:CGRectMake(px, py, 136, 14) text:@"" size:10];
+            label.adjustsFontSizeToFitWidth = YES;
+            label.minimumScaleFactor = 0.65;
+            [card addSubview:label];
+            [labels addObject:label];
+
+            UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(px, py + 13, 136, 22)];
+            slider.tag = 3000 + slot * 10 + k;
+            [slider addTarget:self action:@selector(fxSlotParamChanged:) forControlEvents:UIControlEventValueChanged];
+            [card addSubview:slider];
+            [sliders addObject:slider];
+        }
+        [self.fxSlotSliders addObject:sliders];
+        [self.fxSlotParamLabels addObject:labels];
     }
 
-    // Lista desplegable con los efectos disponibles (aparece al tocar el +)
-    self.fxListView = [[UIView alloc] initWithFrame:CGRectMake(530, 422, 400, count * 42 + 8)];
+    // Selector flotante: permite escoger cualquiera de los efectos disponibles.
+    self.fxListView = [[UIView alloc] initWithFrame:CGRectMake(530, 422, 400, MIN(count * 42 + 8, 260))];
     self.fxListView.backgroundColor = [UIColor colorWithRed:0.10 green:0.11 blue:0.14 alpha:1.0];
     self.fxListView.layer.cornerRadius = 8.0;
     self.fxListView.layer.borderWidth = 1.5;
@@ -655,7 +797,8 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     [panel addSubview:self.fxListView];
     self.fxListButtons = [NSMutableArray array];
     for (NSInteger i = 0; i < count; i++) {
-        UIButton *b = [self makeButton:@"" frame:CGRectMake(6, 4 + i * 42, 388, 38)
+        UIButton *b = [self makeButton:@""
+                                 frame:CGRectMake(6, 4 + i * 42, 388, 38)
                                  color:[UIColor colorWithRed:0.22 green:0.26 blue:0.34 alpha:1.0]
                                   size:13 action:@selector(fxListItemTapped:)];
         b.tag = 1100 + i;
@@ -664,125 +807,191 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         [self.fxListView addSubview:b];
         [self.fxListButtons addObject:b];
     }
+    [self refreshFXUI];
 }
 
-// Lleva la mini interfaz al estado actual del motor.
-- (void)refreshFXUI {
-    if (!self.fxDetailView) return;
+// Mantiene de acuerdo la pantalla y el motor de audio:
+//  - un módulo que apunta a un efecto que ya no está agregado se vacía;
+//  - un efecto agregado (por ejemplo al cargar un preset) que no tiene módulo ocupa el primer espacio libre;
+//  - si no cabe (más de 4), se quita, para que nunca suene algo que no se ve en pantalla.
+- (void)reconcileFXSlots {
+    if (self.fxSlotEffectIDs.count != 4) return;
     NSInteger ch = self.activeEffectChannel;
-    NSInteger count = (NSInteger)self.fxChipButtons.count;
+    NSInteger count = (NSInteger)[LiveAudioEngine effectNames].count;
+    BOOL changed = NO;
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSInteger slot = 0; slot < 4; slot++) {
+        NSInteger fx = [self.fxSlotEffectIDs[slot] integerValue];
+        BOOL valid = (fx >= 0 && fx < count && [self.engine isChannel:ch effectAdded:fx] && ![seen containsObject:@(fx)]);
+        if (valid) { [seen addObject:@(fx)]; continue; }
+        if (fx != -1) { self.fxSlotEffectIDs[slot] = @(-1); changed = YES; }
+    }
+    for (NSInteger fx = 0; fx < count; fx++) {
+        if (![self.engine isChannel:ch effectAdded:fx] || [seen containsObject:@(fx)]) continue;
+        NSInteger free = -1;
+        for (NSInteger slot = 0; slot < 4; slot++) {
+            if ([self.fxSlotEffectIDs[slot] integerValue] < 0) { free = slot; break; }
+        }
+        if (free >= 0) {
+            self.fxSlotEffectIDs[free] = @(fx);
+            [seen addObject:@(fx)];
+            changed = YES;
+        } else {
+            [self.engine setChannel:ch effect:fx added:NO];    // sin espacio en pantalla: no puede quedar sonando
+        }
+    }
+    if (changed) [self saveFXSlotAssignments];
+}
+
+- (void)refreshFXUI {
+    if (!self.fxSlotViews) return;
+    [self reconcileFXSlots];
+    NSInteger ch = self.activeEffectChannel;
     NSArray *names = [LiveAudioEngine effectNames];
     NSArray *descs = [LiveAudioEngine effectDescriptions];
 
-    // Si el efecto seleccionado ya no está agregado, se elige el primero que sí lo esté.
-    if (self.fxSelected < 0 || ![self.engine isChannel:ch effectAdded:self.fxSelected]) {
-        self.fxSelected = -1;
-        for (NSInteger i = 0; i < count; i++) {
-            if ([self.engine isChannel:ch effectAdded:i]) { self.fxSelected = i; break; }
+    for (NSInteger slot = 0; slot < 4; slot++) {
+        NSInteger fx = [self.fxSlotEffectIDs[slot] integerValue];
+        BOOL has = (fx >= 0 && fx < (NSInteger)names.count && [self.engine isChannel:ch effectAdded:fx]);
+        UIButton *choose = self.fxSlotTitleButtons[slot];
+        UIButton *on = self.fxSlotOnButtons[slot];
+        UIButton *remove = self.fxSlotRemoveButtons[slot];
+
+        if (!has) {
+            [choose setTitle:@"＋ ELEGIR EFECTO" forState:UIControlStateNormal];
+            choose.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+            on.hidden = YES;
+            remove.hidden = YES;
+        } else {
+            [choose setTitle:[names[fx] uppercaseString] forState:UIControlStateNormal];
+            choose.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+            on.hidden = NO;
+            remove.hidden = NO;
+            BOOL enabled = [self.engine isChannel:ch effectEnabled:fx];
+            on.backgroundColor = enabled ? ColorOn() : ColorOff();
+            [on setTitle:(enabled ? @"ENCENDIDO" : @"APAGADO") forState:UIControlStateNormal];
+        }
+
+        NSArray *info = has ? [LiveAudioEngine effectParameterInfo:fx] : @[];
+        NSMutableArray *sliders = self.fxSlotSliders[slot];
+        NSMutableArray *labels = self.fxSlotParamLabels[slot];
+        for (NSInteger k = 0; k < (NSInteger)sliders.count; k++) {
+            UISlider *s = sliders[k];
+            UILabel *l = labels[k];
+            BOOL show = has && k < (NSInteger)info.count;
+            s.hidden = !show;
+            l.hidden = !show;
+            if (!show) continue;
+            NSDictionary *pi = info[k];
+            s.minimumValue = [pi[@"min"] floatValue];
+            s.maximumValue = [pi[@"max"] floatValue];
+            s.value = [self.engine channel:ch effect:fx parameter:k];
+            s.alpha = [self.engine isChannel:ch effectEnabled:fx] ? 1.0 : 0.5;
+            l.text = [NSString stringWithFormat:@"%@: %@", pi[@"name"], [self fxValueText:s.value info:pi]];
         }
     }
 
-    // Fichas: solo los efectos agregados, uno detrás de otro
-    CGFloat x = 530;
-    for (NSInteger i = 0; i < count; i++) {
-        UIButton *chip = self.fxChipButtons[i];
-        BOOL added = [self.engine isChannel:ch effectAdded:i];
-        chip.hidden = !added;
-        if (!added) continue;
-        chip.frame = CGRectMake(x, 424, 62, 34);
-        x += 67;
-        BOOL on = [self.engine isChannel:ch effectEnabled:i];
-        chip.backgroundColor = on ? ColorOn() : ColorOff();
-        chip.layer.borderWidth = (i == self.fxSelected) ? 3.0 : 0.0;
-        chip.layer.borderColor = [UIColor whiteColor].CGColor;
-    }
-
-    // Lista: los ya agregados se marcan y no se pueden agregar dos veces
+    // Los efectos ya agregados siguen disponibles para asignarlos a cualquier espacio libre.
     for (NSInteger i = 0; i < (NSInteger)self.fxListButtons.count; i++) {
-        UIButton *lb = self.fxListButtons[i];
+        UIButton *b = self.fxListButtons[i];
         BOOL added = [self.engine isChannel:ch effectAdded:i];
-        NSString *t = [NSString stringWithFormat:@"%@%@  —  %@", (added ? @"✓ " : @""), names[i], descs[i]];
-        [lb setTitle:t forState:UIControlStateNormal];
-        lb.enabled = !added;
-        lb.alpha = added ? 0.5 : 1.0;
-    }
-
-    // Detalle del efecto seleccionado
-    BOOL has = (self.fxSelected >= 0);
-    self.fxHintLabel.hidden = has;
-    self.fxTitleLabel.hidden = !has;
-    self.fxOnButton.hidden = !has;
-    self.fxRemoveButton.hidden = !has;
-    NSArray *info = has ? [LiveAudioEngine effectParameterInfo:self.fxSelected] : @[];
-    BOOL fxOn = has && [self.engine isChannel:ch effectEnabled:self.fxSelected];
-    if (has) {
-        self.fxTitleLabel.text = [names[self.fxSelected] uppercaseString];
-        self.fxOnButton.backgroundColor = fxOn ? ColorOn() : ColorOff();
-        [self.fxOnButton setTitle:(fxOn ? @"ENCENDIDO" : @"APAGADO") forState:UIControlStateNormal];
-    }
-    for (NSUInteger k = 0; k < self.fxSliders.count; k++) {
-        BOOL show = (k < info.count);
-        self.fxSliders[k].hidden = !show;
-        self.fxParamLabels[k].hidden = !show;
-        if (!show) continue;
-        NSDictionary *pi = info[k];
-        UISlider *s = self.fxSliders[k];
-        s.minimumValue = [pi[@"min"] floatValue];
-        s.maximumValue = [pi[@"max"] floatValue];
-        s.value = [self.engine channel:ch effect:self.fxSelected parameter:(NSInteger)k];
-        s.alpha = fxOn ? 1.0 : 0.5;
-        self.fxParamLabels[k].text = [NSString stringWithFormat:@"%@: %@", pi[@"name"], [self fxValueText:s.value info:pi]];
+        BOOL usedElsewhere = NO;
+        for (NSInteger slot = 0; slot < 4; slot++) {
+            if (slot != self.fxSlotActive && [self.fxSlotEffectIDs[slot] integerValue] == i) usedElsewhere = YES;
+        }
+        NSString *mark = added ? @"✓ " : @"＋ ";
+        [b setTitle:[NSString stringWithFormat:@"%@%@ — %@", mark, names[i], descs[i]] forState:UIControlStateNormal];
+        b.enabled = !usedElsewhere;
+        b.alpha = usedElsewhere ? 0.45 : 1.0;
     }
 }
 
 - (void)toggleFXList {
-    BOOL show = self.fxListView.hidden;
-    self.fxListView.hidden = !show;
-    [self.fxPlusButton setTitle:(show ? @"−" : @"+") forState:UIControlStateNormal];
+    if (self.fxListView.hidden) {
+        if (self.fxSlotActive < 0 || self.fxSlotActive > 3) {
+            self.fxSlotActive = 0;
+            for (NSInteger i = 0; i < 4; i++) {
+                if ([self.fxSlotEffectIDs[i] integerValue] < 0) { self.fxSlotActive = i; break; }
+            }
+        }
+        [self refreshFXUI];
+        self.fxListView.hidden = NO;
+        [self.fxPlusButton setTitle:@"CERRAR LISTA" forState:UIControlStateNormal];
+    } else {
+        self.fxListView.hidden = YES;
+        [self.fxPlusButton setTitle:@"+ AGREGAR" forState:UIControlStateNormal];
+    }
+}
+
+- (void)fxSlotSelectTapped:(UIButton *)sender {
+    self.fxSlotActive = sender.tag - 2200;
+    if (self.fxListView.hidden) {
+        [self refreshFXUI];
+        self.fxListView.hidden = NO;
+        [self.fxPlusButton setTitle:@"CERRAR LISTA" forState:UIControlStateNormal];
+    } else {
+        self.fxListView.hidden = YES;
+        [self.fxPlusButton setTitle:@"+ AGREGAR" forState:UIControlStateNormal];
+    }
 }
 
 - (void)fxListItemTapped:(UIButton *)sender {
     NSInteger fx = sender.tag - 1100;
+    NSInteger slot = self.fxSlotActive;
+    if (slot < 0 || slot > 3) slot = 0;
+    for (NSInteger i = 0; i < 4; i++) {
+        if (i != slot && [self.fxSlotEffectIDs[i] integerValue] == fx) return;
+    }
     NSInteger ch = self.activeEffectChannel;
+    // Si el módulo ya tenía otro efecto, ese se quita del audio: antes seguía sonando sin verse.
+    NSInteger previous = [self.fxSlotEffectIDs[slot] integerValue];
+    if (previous >= 0 && previous != fx) [self.engine setChannel:ch effect:previous added:NO];
     [self.engine setChannel:ch effect:fx added:YES];
     [self.engine setChannel:ch effect:fx enabled:YES];
-    self.fxSelected = fx;
+    self.fxSlotEffectIDs[slot] = @(fx);
     self.fxListView.hidden = YES;
-    [self.fxPlusButton setTitle:@"+" forState:UIControlStateNormal];
+    [self.fxPlusButton setTitle:@"+ AGREGAR" forState:UIControlStateNormal];
+    [self saveFXSlotAssignments];
     [self refreshFXUI];
     [self scheduleSave];
 }
 
-- (void)fxChipTapped:(UIButton *)sender {
-    self.fxSelected = sender.tag - 1000;
-    [self refreshFXUI];
-}
-
-- (void)toggleFXOn {
-    if (self.fxSelected < 0) return;
+- (void)fxSlotToggleOn:(UIButton *)sender {
+    NSInteger slot = sender.tag - 2000;
+    NSInteger fx = [self.fxSlotEffectIDs[slot] integerValue];
+    if (fx < 0) return;
     NSInteger ch = self.activeEffectChannel;
-    [self.engine setChannel:ch effect:self.fxSelected enabled:![self.engine isChannel:ch effectEnabled:self.fxSelected]];
+    [self.engine setChannel:ch effect:fx enabled:![self.engine isChannel:ch effectEnabled:fx]];
     [self refreshFXUI];
     [self scheduleSave];
 }
 
-- (void)removeFX {
-    if (self.fxSelected < 0) return;
-    [self.engine setChannel:self.activeEffectChannel effect:self.fxSelected added:NO];
-    self.fxSelected = -1;
+- (void)fxSlotRemove:(UIButton *)sender {
+    NSInteger slot = sender.tag - 2100;
+    NSInteger fx = [self.fxSlotEffectIDs[slot] integerValue];
+    // Quitar el módulo también quita el efecto del audio (antes solo se borraba de la pantalla
+    // y el efecto seguía sonando sin poder apagarlo).
+    if (fx >= 0) [self.engine setChannel:self.activeEffectChannel effect:fx added:NO];
+    self.fxSlotEffectIDs[slot] = @(-1);
+    [self saveFXSlotAssignments];
     [self refreshFXUI];
     [self scheduleSave];
 }
 
-- (void)fxParamChanged:(UISlider *)s {
-    if (self.fxSelected < 0) return;
-    NSInteger k = s.tag - 900;
+- (void)fxSlotParamChanged:(UISlider *)sender {
+    NSInteger code = sender.tag - 3000;
+    NSInteger slot = code / 10;
+    NSInteger parameter = code % 10;
+    if (slot < 0 || slot > 3) return;
+    NSInteger fx = [self.fxSlotEffectIDs[slot] integerValue];
+    if (fx < 0) return;
     NSInteger ch = self.activeEffectChannel;
-    [self.engine setChannel:ch effect:self.fxSelected parameter:k value:s.value];
-    NSArray *info = [LiveAudioEngine effectParameterInfo:self.fxSelected];
-    if (k >= 0 && k < (NSInteger)info.count) {
-        NSDictionary *pi = info[k];
-        self.fxParamLabels[k].text = [NSString stringWithFormat:@"%@: %@", pi[@"name"], [self fxValueText:s.value info:pi]];
+    [self.engine setChannel:ch effect:fx parameter:parameter value:sender.value];
+    NSArray *info = [LiveAudioEngine effectParameterInfo:fx];
+    if (parameter < (NSInteger)info.count) {
+        NSDictionary *pi = info[parameter];
+        self.fxSlotParamLabels[slot][parameter].text =
+            [NSString stringWithFormat:@"%@: %@", pi[@"name"], [self fxValueText:sender.value info:pi]];
     }
     [self scheduleSave];
 }
@@ -958,8 +1167,8 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 - (void)closeModal {
     [self.modalOverlay removeFromSuperview];
     self.modalOverlay = nil;
-    self.fxDetailView = nil;
     self.fxListView = nil;
+    self.fxSlotViews = nil;
 }
 
 @end

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "LiveDSP.h"
+#import "LiveRecorder.h"
 
 using namespace LiveDSP;
 
@@ -46,13 +47,15 @@ static AudioStreamBasicDescription MakeFloatFormat(Float64 fs, UInt32 channels) 
     Biquad _masterEQ[2][3];          // [salida 1 / salida 2][graves, medios, agudos]
     float _fs;
     BOOL _running;
-    UInt32 _inChannels;              // canales reales de entrada que entrega el hardware (1 o 2)
+    UInt32 _inChannels;              // canales reales de entrada que entrega el hardware (1 a 4)
+    NSInteger _lastMaxIn;            // máximo de entradas que ofrecía la ruta al arrancar (para detectar cambios)
 
     // Buffers reservados una sola vez (nunca en el hilo de audio)
     AudioBufferList *_inList;        // lista con espacio real para kMaxInputChannels AudioBuffer
     float *_inBuf[kMaxInputChannels];// entradas físicas (L, R y las extra si existen)
     float *_auxBuf;                  // canal 3: auxiliar / RCA (propio, no comparte memoria)
     float *_chBuf;                   // salida temporal de cada canal
+    LiveRecorder *_recorder;
 }
 
 static OSStatus RenderCallback(void *inRefCon,
@@ -67,8 +70,10 @@ static OSStatus RenderCallback(void *inRefCon,
 
 - (instancetype)init {
     if (self = [super init]) {
+        _recorder = [[LiveRecorder alloc] init];
         _fs = 44100.0f;
         _inChannels = 2;
+        _lastMaxIn = 0;
         _running = NO;
         _rioUnit = NULL;
         _masterFaderDB.store(0.0f);
@@ -143,14 +148,26 @@ static OSStatus RenderCallback(void *inRefCon,
 }
 
 - (void)handleRouteChange:(NSNotification *)note {
+    // Un cambio de ruta suele llegar en varias notificaciones seguidas: se agrupan en una sola.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self->_running) return;
-        float newFs = (float)[AVAudioSession sharedInstance].sampleRate;
-        if (fabsf(newFs - self->_fs) > 1.0f) {
-            [self stopEngine];
-            [self startEngine];
-        }
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(restartIfRouteChanged) object:nil];
+        [self performSelector:@selector(restartIfRouteChanged) withObject:nil afterDelay:0.4];
     });
+}
+
+// Si se conecta el Behringer con la app ya abierta, el iPad pasa de 1 entrada (micrófono interno)
+// a las del iS202. Antes solo se reiniciaba si cambiaba la frecuencia, y las entradas nuevas
+// (incluida la RCA) no se activaban hasta cerrar y abrir la app.
+- (void)restartIfRouteChanged {
+    if (!_running) return;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    float newFs = (float)session.sampleRate;
+    NSInteger maxIn = session.maximumInputNumberOfChannels;
+    if (fabsf(newFs - _fs) > 1.0f || maxIn != _lastMaxIn) {
+        [self stopEngine];
+        [self startEngine];
+    }
 }
 
 - (BOOL)startEngine {
@@ -171,6 +188,7 @@ static OSStatus RenderCallback(void *inRefCon,
 
     // Si el hardware ofrece más de 2 entradas, se piden (hasta 4) para que la RCA sea un canal propio.
     NSInteger maxIn = session.maximumInputNumberOfChannels;
+    _lastMaxIn = maxIn;
     if (maxIn > 2) {
         [session setPreferredInputNumberOfChannels:MIN(maxIn, (NSInteger)kMaxInputChannels) error:&err];
     }
@@ -178,6 +196,10 @@ static OSStatus RenderCallback(void *inRefCon,
     UInt32 wantedIn = (hwIn >= 3) ? (UInt32)MIN(hwIn, (NSInteger)kMaxInputChannels) : 2;
     _fs = (float)session.sampleRate;
     if (_fs < 8000.0f) _fs = 44100.0f;
+
+    // Si cambió la frecuencia de muestreo en plena grabación, el MP3 saldría con el tono cambiado:
+    // se cierra y se guarda lo grabado hasta ahora.
+    if (_recorder.isRecording && fabs(_recorder.sampleRate - (double)_fs) > 1.0) [_recorder stop];
 
     AudioComponentDescription desc = {
         kAudioUnitType_Output, kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0
@@ -364,6 +386,8 @@ static OSStatus RenderCallback(void *inRefCon,
         }
     }
     _masterPeak.store(mPeak);
+    // Captura la mezcla estéreo FINAL: después del EQ, fader máster y soft clip.
+    if (_recorder.isRecording) [_recorder appendLeft:out1 right:(out2 ? out2 : out1) frames:frames];
     return noErr;
 }
 
@@ -541,6 +565,19 @@ static OSStatus RenderCallback(void *inRefCon,
 }
 - (float)masterEQBandGainDB:(NSInteger)band { return (band >= 0 && band < 3) ? _masterEQDB[band].load() : 0.0f; }
 - (float)masterPeakLevel { return _masterPeak.load(); }
+
+- (BOOL)startRecording:(NSError **)error {
+    if (_rioUnit == NULL) {
+        if (error) *error = [NSError errorWithDomain:@"LiveMixerRecorder" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"El motor de audio no está iniciado. Revisa el Behringer y vuelve a intentar."}];
+        return NO;
+    }
+    if (!_recorder) _recorder = [[LiveRecorder alloc] init];
+    return [_recorder startAtSampleRate:_fs error:error];
+}
+- (void)stopRecording { [_recorder stop]; }
+- (BOOL)isRecording { return _recorder.isRecording; }
+- (NSTimeInterval)recordingElapsedSeconds { return _recorder.elapsedSeconds; }
 
 #pragma mark - Persistencia
 

@@ -522,6 +522,7 @@ struct ChannelDSP {
     float fxSmooth[kNumFX];
     bool  fxIdle[kNumFX];
     Biquad eq[kNumEQBands];
+    bool   eqActive[kNumEQBands];   // las bandas en 0 dB no se procesan (ahorra CPU en el iPad 2)
     MonoReverb reverb;
     Compressor comp;
     Limiter    lim;
@@ -531,7 +532,7 @@ struct ChannelDSP {
     DeEsser    deess;
 
     ChannelDSP() {
-        for (int b = 0; b < kNumEQBands; ++b) eqDB[b].store(0.0f);
+        for (int b = 0; b < kNumEQBands; ++b) { eqDB[b].store(0.0f); eqActive[b] = false; }
         for (int f = 0; f < kNumFX; ++f) {
             fxAdded[f].store(false);
             fxOn[f].store(false);
@@ -562,7 +563,11 @@ struct ChannelDSP {
     float processBlock(const float *in, float *out, int n, float fs, float smoothCoeff) {
         if (eqDirty.exchange(false)) {
             for (int b = 0; b < kNumEQBands; ++b) {
-                eq[b].setPeaking(fs, kEQFreqs[b], 1.414f, eqDB[b].load());
+                float g = eqDB[b].load();
+                eq[b].setPeaking(fs, kEQFreqs[b], 1.414f, g);
+                bool act = std::fabs(g) > 0.001f;
+                if (!act) eq[b].reset();          // un filtro plano es transparente: no hace falta procesarlo
+                eqActive[b] = act;
             }
         }
         if (revDirty.exchange(false)) {
@@ -602,7 +607,7 @@ struct ChannelDSP {
             } else {
                 eqIdle = false;
                 float y = x;
-                for (int b = 0; b < kNumEQBands; ++b) y = eq[b].process(y);
+                for (int b = 0; b < kNumEQBands; ++b) { if (eqActive[b]) y = eq[b].process(y); }
                 if (eqTarget == 1.0f && eqSmooth > 0.9995f) { eqSmooth = 1.0f; x = y; }
                 else x = x + (y - x) * eqSmooth;
             }
@@ -622,12 +627,12 @@ struct ChannelDSP {
                 x = x * (1.0f - revSmooth) + wet * revSmooth;
             }
 
-            // ---- Limitador (al final de la cadena) ----
-            x = runFX(lim, x, fxSmooth[FXLimiter], fxIdle[FXLimiter], fxT[FXLimiter], smoothCoeff);
-
             // ---- Fader / encendido ----
             smoothGain += smoothCoeff * (targetGain - smoothGain);
             x *= smoothGain;
+
+            // ---- Limitador después del fader: controla también los cambios de volumen ----
+            x = runFX(lim, x, fxSmooth[FXLimiter], fxIdle[FXLimiter], fxT[FXLimiter], smoothCoeff);
 
             out[i] = x;
             float ax = std::fabs(x);
