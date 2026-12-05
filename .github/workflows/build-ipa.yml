@@ -227,7 +227,7 @@ jobs:
           echo "== Verificación del archivo estático reconstruido =="
           file libmp3lame/.libs/libmp3lame.a
           llvm-ar t libmp3lame/.libs/libmp3lame.a | head -n 25
-          llvm-nm --defined-only libmp3lame/.libs/libmp3lame.a | grep -E ' T _?lame_(init|close|encode_buffer_interleaved|set_brate)
+          llvm-nm --defined-only libmp3lame/.libs/libmp3lame.a | grep -E ' T _?lame_(init|close|encode_buffer_interleaved|set_brate)$'
           echo "LAME ARMv7 estático compilado; inspección de arquitectura:"
           file libmp3lame/.libs/libmp3lame.a
           FIRST_OBJ=$(llvm-ar t libmp3lame/.libs/libmp3lame.a | head -n 1)
