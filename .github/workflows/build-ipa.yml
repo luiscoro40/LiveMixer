@@ -172,18 +172,14 @@ jobs:
           SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
           CC="$THEOS/toolchain/linux/iphone/bin/clang"
           cd vendor/lame
-          # En compilación cruzada, configure no puede ejecutar los tests de funciones
-          # del iPhone. strtol sí está disponible en libSystem del iOS 9.
-          if ! (ac_cv_prog_cc_works=yes ac_cv_func_strtol=yes ac_cv_func_gettimeofday=yes \
-            ./configure --host=arm-apple-darwin --enable-static --disable-shared --disable-frontend --disable-decoder --disable-analyzer --with-pic \
-              CC="$CC" AR=llvm-ar RANLIB=llvm-ranlib \
-              CFLAGS="-O2 -fPIC -arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK" \
-              LDFLAGS="-arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK"); then
-            echo "=== CONFIG.LOG: diagnóstico de configure LAME ==="
-            tail -n 180 config.log || true
-            exit 1
-          fi
-          make -j2
+          # Generar config.h y Makefiles con el compilador nativo evita que
+          # Autoconf intente enlazar un ejecutable iOS durante su prueba inicial.
+          ./configure --enable-static --disable-shared --disable-frontend --disable-decoder --with-pic
+          # La compilación real sí se hace para ARMv7/iOS 9.
+          make clean
+          make -j2 CC="$CC" AR=llvm-ar RANLIB=llvm-ranlib \
+            CFLAGS="-O2 -fPIC -arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK" \
+            LDFLAGS="-arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK"
           test -s libmp3lame/.libs/libmp3lame.a
           echo "LAME ARMv7 estático compilado correctamente"
           file libmp3lame/.libs/libmp3lame.a
