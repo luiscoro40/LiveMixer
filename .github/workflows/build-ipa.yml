@@ -57,6 +57,15 @@ jobs:
           fi
           cp -R "$SDK_SRC" "$THEOS/sdks/iPhoneOS9.3.sdk"
           find "$THEOS/sdks/iPhoneOS9.3.sdk" \( -name "module.map" -o -name "module.modulemap" \) -delete
+          # El SDK 9.3 referencia liblaunch desde libSystem, pero omite el stub.
+          LAUNCH="$THEOS/sdks/iPhoneOS9.3.sdk/usr/lib/system/liblaunch.tbd"
+          mkdir -p "$(dirname "$LAUNCH")"
+          if [ ! -s "$LAUNCH" ]; then
+            curl -fL --retry 3 "https://raw.githubusercontent.com/theos/sdks/master/iPhoneOS10.3.sdk/usr/lib/system/liblaunch.tbd" -o "$LAUNCH"
+          fi
+          test -s "$LAUNCH"
+          grep -q "armv7" "$LAUNCH"
+          echo "Stub liblaunch ARMv7 incorporado al SDK 9.3"
 
       - name: Reparar librerias SDK
         run: |
@@ -206,8 +215,13 @@ jobs:
             CFLAGS="-O2 -fPIC -arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK" \
             LDFLAGS="-arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK"
           test -s libmp3lame/.libs/libmp3lame.a
-          echo "LAME ARMv7 estático compilado correctamente"
+          echo "LAME ARMv7 estático compilado; inspección de arquitectura:"
           file libmp3lame/.libs/libmp3lame.a
+          FIRST_OBJ=$(llvm-ar t libmp3lame/.libs/libmp3lame.a | head -n 1)
+          test -n "$FIRST_OBJ"
+          llvm-ar p libmp3lame/.libs/libmp3lame.a "$FIRST_OBJ" > /tmp/lame-first-object.o
+          file /tmp/lame-first-object.o
+          /usr/bin/llvm-objdump --macho --private-headers /tmp/lame-first-object.o 2>&1 | grep -E "cputype|cpusubtype|ARM_V7|ARM" | head -n 12 || true
 
       - name: Compilar LiveMixer ARMv7
         run: |
