@@ -104,6 +104,7 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 - (BOOL)startRecording:(NSError **)error;
 - (void)stopRecording;
 - (BOOL)isRecording;
+- (NSTimeInterval)recordingElapsedSeconds;
 
 // Persistencia de estado
 - (void)saveCurrentState;
