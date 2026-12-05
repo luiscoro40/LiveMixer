@@ -352,7 +352,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         self.recordButton.enabled = NO;
         self.recordButton.backgroundColor = [UIColor darkGrayColor];
         [self.recordButton setTitle:@"PROCESANDO…" forState:UIControlStateNormal];
-        self.recordStatusLabel.text = @"FINALIZANDO Y CONVIRTIENDO A 256 KBPS";
+        self.recordStatusLabel.text = @"FINALIZANDO ARCHIVO MP3";
         return;
     }
     NSError *error = nil;
