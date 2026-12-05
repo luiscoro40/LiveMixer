@@ -1,0 +1,39 @@
+LiveMixer - nota técnica (actualizada)
+======================================
+
+Arquitectura
+- LiveDSP.h            Núcleo de audio en C++ puro (EQ de 10 bandas, reverb, compresor, limitador, delay,
+                       puerta de ruido, pasa-altos, de-esser). Se puede probar en cualquier computador.
+- LiveAudioEngine.mm   Motor: RemoteIO, 3 canales + máster, rutas de salida, estado guardado, grabación.
+- LiveRecorder.mm      Graba la mezcla del máster a MP3 256 kbps codificando MIENTRAS se graba.
+- MixerViewController.m  Pantalla principal, panel de efectos por canal, EQ máster, tema visual.
+- LMRecordingsViewController.m  Lista, reproducción, renombrar, compartir y borrar grabaciones.
+- make_icon.py         Dibuja el icono de la app durante la compilación (el workflow lo llama).
+
+Entradas
+- El motor pide al iPad todas las entradas que ofrezca el hardware (hasta 4) y las usa así:
+    * 4 entradas: canal 1 = entrada 1, canal 2 = entrada 2, canal 3 (RCA) = promedio de las entradas 3 y 4 (MONO).
+    * 3 entradas: el canal 3 usa la entrada 3 (MONO).
+    * 1 o 2 entradas: el canal 3 es la suma L+R de las entradas 1 y 2 (no hay RCA separada).
+- El canal 3 siempre es mono y se manda a la salida 1, a la 2 o a las dos con su selector de ruta.
+- Si se conecta o desconecta el Behringer con la app abierta, el motor se reinicia solo cuando cambia
+  la frecuencia de muestreo o el número de entradas disponibles.
+- La barra superior muestra la ruta real y el número de entradas ("... • 4 entradas").
+
+Cadena de cada canal
+  puerta -> pasa-altos -> de-esser -> EQ -> compresor -> delay -> reverb -> limitador -> fader
+Cada bloque tiene su interruptor independiente con fundido corto (sin chasquidos); apagado no consume CPU.
+Los 4 módulos de efectos de la pantalla se asignan a cualquiera de los 6 efectos disponibles.
+
+Grabación
+- Graba lo que sale por el máster (después del EQ máster, el fader y el limitador suave).
+- Archivos en Documentos/Grabaciones LiveMixer (visibles desde iTunes/Finder > Apps > LiveMixer).
+- Necesita 150 MB libres para empezar; si baja de 40 MB mientras graba, se detiene y guarda lo grabado.
+
+Pruebas automáticas (carpeta tests/, no forman parte de la app)
+  g++ -std=c++14 -O2 -o dsp_test tests/dsp_test.cpp && ./dsp_test
+  g++ -std=c++14 -O2 -o fx_test  tests/fx_test.cpp  && ./fx_test
+
+Notas de compilación (SDK 9.3 de Theos)
+- No usar noexcept ni tanh en LiveDSP.h (el SDK no trae std::terminate).
+- El Makefile permite símbolos de libc que el SDK no exporta (-Wl,-U,...).
