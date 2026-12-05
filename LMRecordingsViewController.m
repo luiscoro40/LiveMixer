@@ -8,6 +8,7 @@
 @property (nonatomic, strong) NSArray<NSString *> *recordings;
 @property (nonatomic, strong) AVAudioPlayer *player;
 @property (nonatomic, strong) UILabel *nowPlayingLabel;
+@property (nonatomic, strong) NSTimer *playTimer;
 @end
 
 @implementation LMRecordingsViewController
@@ -19,6 +20,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.edgesForExtendedLayout = UIRectEdgeNone;      // sin esto la primera fila queda tapada por la barra superior
     self.title = @"MIS GRABACIONES";
     self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.12 alpha:1.0];
 
@@ -40,19 +42,6 @@
 
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"CERRAR" style:UIBarButtonItemStyleDone target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem = done;
-    if (self.navigationController) {
-        self.navigationController.navigationBar.barTintColor = [UIColor colorWithRed:0.035 green:0.055 blue:0.085 alpha:1.0];
-        self.navigationController.navigationBar.tintColor = [UIColor colorWithRed:0.25 green:0.78 blue:0.98 alpha:1.0];
-        self.navigationController.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName:[UIColor colorWithRed:0.91 green:0.95 blue:0.98 alpha:1.0], NSFontAttributeName:[UIFont boldSystemFontOfSize:15.0]};
-        self.navigationController.navigationBar.translucent = NO;
-    }
-    self.view.tintColor = [UIColor colorWithRed:0.20 green:0.72 blue:0.94 alpha:1.0];
-    self.tableView.separatorColor = [UIColor colorWithRed:0.16 green:0.27 blue:0.38 alpha:1.0];
-    self.tableView.separatorInset = UIEdgeInsetsMake(0, 14, 0, 14);
-    self.nowPlayingLabel.backgroundColor = [UIColor colorWithRed:0.075 green:0.12 blue:0.18 alpha:1.0];
-    self.nowPlayingLabel.layer.cornerRadius = 7.0;
-    self.nowPlayingLabel.clipsToBounds = YES;
-    self.nowPlayingLabel.font = [UIFont boldSystemFontOfSize:13.0];
     [self reloadRecordings];
 }
 
@@ -62,9 +51,57 @@
 }
 
 - (void)close {
+    [self stopPlayback];
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    if (self.isMovingFromParentViewController || self.isBeingDismissed) [self stopPlayback];
+}
+
+- (NSString *)formatTime:(NSTimeInterval)t {
+    NSInteger secs = (NSInteger)MAX(0, t);
+    if (secs >= 3600) return [NSString stringWithFormat:@"%ld:%02ld:%02ld", (long)(secs / 3600), (long)((secs % 3600) / 60), (long)(secs % 60)];
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(secs / 60), (long)(secs % 60)];
+}
+
+// Texto de reposo: cuántas grabaciones hay y cuánto espacio queda en el iPad.
+- (void)showIdleSummary {
+    unsigned long long used = 0;
+    for (NSString *name in self.recordings) {
+        NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:[[self recordingsFolder] stringByAppendingPathComponent:name] error:nil];
+        used += [a[NSFileSize] unsignedLongLongValue];
+    }
+    NSDictionary *fs = [[NSFileManager defaultManager] attributesOfFileSystemForPath:NSHomeDirectory() error:nil];
+    double freeGB = [fs[NSFileSystemFreeSize] doubleValue] / 1073741824.0;
+    self.nowPlayingLabel.text = [NSString stringWithFormat:@"%lu grabaciones • %.0f MB usados • %.1f GB libres en el iPad",
+                                 (unsigned long)self.recordings.count, used / 1048576.0, freeGB];
+}
+
+#pragma mark - Reproducción
+
+- (void)startPlayTimer {
+    [self.playTimer invalidate];
+    self.playTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(updatePlayback) userInfo:nil repeats:YES];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"DETENER" style:UIBarButtonItemStylePlain target:self action:@selector(stopPlaybackTapped)];
+}
+
+- (void)updatePlayback {
+    if (!self.player) return;
+    self.nowPlayingLabel.text = [NSString stringWithFormat:@"▶︎ %@   %@ / %@", self.player.url.lastPathComponent,
+                                 [self formatTime:self.player.currentTime], [self formatTime:self.player.duration]];
+}
+
+- (void)stopPlaybackTapped { [self stopPlayback]; }
+
+- (void)stopPlayback {
+    [self.playTimer invalidate];
+    self.playTimer = nil;
     [self.player stop];
     self.player = nil;
-    [self dismissViewControllerAnimated:YES completion:nil];
+    self.navigationItem.leftBarButtonItem = nil;
+    if (self.tableView) [self showIdleSummary];
 }
 
 - (void)reloadRecordings {
@@ -73,10 +110,18 @@
     NSPredicate *mp3 = [NSPredicate predicateWithBlock:^BOOL(NSString *name, NSDictionary *bindings) {
         return [[name.pathExtension lowercaseString] isEqualToString:@"mp3"];
     }];
-    self.recordings = [[files filteredArrayUsingPredicate:mp3] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        return [b compare:a options:NSNumericSearch];
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSString *name in [files filteredArrayUsingPredicate:mp3]) {
+        NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:[folder stringByAppendingPathComponent:name] error:nil];
+        NSDate *d = a[NSFileModificationDate] ?: [NSDate distantPast];
+        [items addObject:@{@"n": name, @"d": d}];
+    }
+    [items sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
+        return [y[@"d"] compare:x[@"d"]];
     }];
+    self.recordings = [items valueForKey:@"n"];
     [self.tableView reloadData];
+    if (!self.player) [self showIdleSummary];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -88,18 +133,20 @@
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
-        cell.backgroundColor = [UIColor colorWithRed:0.075 green:0.105 blue:0.15 alpha:1.0];
+        cell.backgroundColor = [UIColor colorWithRed:0.14 green:0.15 blue:0.18 alpha:1.0];
         cell.textLabel.textColor = [UIColor whiteColor];
-        cell.textLabel.font = [UIFont boldSystemFontOfSize:14];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
         cell.detailTextLabel.textColor = [UIColor lightGrayColor];
-        cell.selectionStyle = UITableViewCellSelectionStyleGray;
+        cell.selectionStyle = UITableViewCellSelectionStyleBlue;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
     NSString *name = self.recordings[indexPath.row];
     cell.textLabel.text = name;
     NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:[[self recordingsFolder] stringByAppendingPathComponent:name] error:nil];
     unsigned long long bytes = [attrs[NSFileSize] unsignedLongLongValue];
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"MP3 estéreo • %.2f MB • Toca para opciones", bytes / 1048576.0];
+    NSTimeInterval approx = bytes / 32000.0;     // MP3 256 kbps de tasa constante = 32 000 bytes por segundo
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"MP3 estéreo • %@ • %.1f MB • Toca para opciones",
+                                 [self formatTime:approx], bytes / 1048576.0];
     return cell;
 }
 
@@ -119,6 +166,8 @@
 }
 
 - (void)playRecording:(NSString *)name {
+    [self.playTimer invalidate];
+    self.playTimer = nil;
     [self.player stop];
     NSString *path = [[self recordingsFolder] stringByAppendingPathComponent:name];
     NSError *error = nil;
@@ -130,11 +179,12 @@
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    self.nowPlayingLabel.text = [@"REPRODUCIENDO: " stringByAppendingString:name];
+    [self startPlayTimer];
+    [self updatePlayback];
 }
 
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
-    self.nowPlayingLabel.text = @"Reproducción finalizada";
+    [self stopPlayback];
 }
 
 - (void)shareRecording:(NSString *)name fromIndexPath:(NSIndexPath *)indexPath {
@@ -178,7 +228,7 @@
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Eliminar grabación" message:[NSString stringWithFormat:@"¿Deseas borrar %@? Esta acción no se puede deshacer.", name] preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"CANCELAR" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"ELIMINAR" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        if ([self.player.url.lastPathComponent isEqualToString:name]) { [self.player stop]; self.player = nil; }
+        if ([self.player.url.lastPathComponent isEqualToString:name]) [self stopPlayback];
         NSString *path = [[self recordingsFolder] stringByAppendingPathComponent:name];
         NSError *error = nil;
         if (![[NSFileManager defaultManager] removeItemAtPath:path error:&error]) [self showMessage:(error.localizedDescription ?: @"No se pudo borrar el archivo.")];
@@ -194,45 +244,3 @@
 }
 @end
 
-@interface MixerViewController (LMRecordingsButton)
-- (void)lm_viewDidLoad;
-- (void)lm_openRecordings:(id)sender;
-@end
-
-@implementation MixerViewController (LMRecordingsButton)
-
-+ (void)load {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        SEL originalSelector = @selector(viewDidLoad);
-        SEL replacementSelector = @selector(lm_viewDidLoad);
-        Method original = class_getInstanceMethod(self, originalSelector);
-        Method replacement = class_getInstanceMethod(self, replacementSelector);
-        BOOL added = class_addMethod(self, originalSelector, method_getImplementation(replacement), method_getTypeEncoding(original));
-        if (added) {
-            class_replaceMethod(self, replacementSelector, method_getImplementation(original), method_getTypeEncoding(original));
-        } else {
-            method_exchangeImplementations(original, replacement);
-        }
-    });
-}
-
-- (void)lm_viewDidLoad {
-    [self lm_viewDidLoad];
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.frame = CGRectMake(796, 7, 214, 32);
-    button.backgroundColor = [UIColor colorWithRed:0.16 green:0.42 blue:0.62 alpha:1.0];
-    button.layer.cornerRadius = 7.0;
-    [button setTitle:@"MIS GRABACIONES" forState:UIControlStateNormal];
-    button.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-    [button addTarget:self action:@selector(lm_openRecordings:) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:button];
-}
-
-- (void)lm_openRecordings:(id)sender {
-    LMRecordingsViewController *list = [[LMRecordingsViewController alloc] init];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:list];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:nav animated:YES completion:nil];
-}
-@end
