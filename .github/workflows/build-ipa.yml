@@ -213,6 +213,9 @@ jobs:
           SDK="$THEOS/sdks/iPhoneOS9.3.sdk"
           CC="$THEOS/toolchain/linux/iphone/bin/clang"
           cd vendor/lame
+          # En compilación cruzada, configure no puede ejecutar los tests de funciones
+          # del iPhone. strtol sí está disponible en libSystem del iOS 9.
+          ac_cv_func_strtol=yes ac_cv_func_gettimeofday=yes \
           ./configure --host=arm-apple-darwin --enable-static --disable-shared --disable-frontend --disable-decoder --disable-analyzer --with-pic \
             CC="$CC" AR=llvm-ar RANLIB=llvm-ranlib \
             CFLAGS="-O2 -fPIC -arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK" \
