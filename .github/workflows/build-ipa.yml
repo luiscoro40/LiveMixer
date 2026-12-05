@@ -219,9 +219,9 @@ jobs:
           # crea un archivo GNU que ld64 interpreta como arquitectura errónea.
           # Reconstruir el archivo estático con LLVM ar usando los objetos Mach-O
           # ARMv7 ya compilados, y regenerar su tabla de símbolos.
-          test -n "$(find libmp3lame/.libs -maxdepth 1 -name '*.o' -print -quit)"
+          test -n "$(find libmp3lame -maxdepth 1 -name '*.o' -print -quit)"
           rm -f libmp3lame/.libs/libmp3lame.a
-          llvm-ar rcsD libmp3lame/.libs/libmp3lame.a libmp3lame/.libs/*.o
+          llvm-ar rcsD libmp3lame/.libs/libmp3lame.a libmp3lame/*.o
           llvm-ranlib libmp3lame/.libs/libmp3lame.a
           test -s libmp3lame/.libs/libmp3lame.a
           echo "== Verificación del archivo estático reconstruido =="
