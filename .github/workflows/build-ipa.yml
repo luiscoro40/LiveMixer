@@ -177,8 +177,10 @@ jobs:
           if ! env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
             PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
             CC=/usr/bin/gcc AR=/usr/bin/ar RANLIB=/usr/bin/ranlib \
+            ac_cv_header_xmmintrin_h=no ac_cv_header_emmintrin_h=no \
+            ac_cv_header_mmintrin_h=no ac_cv_header_x86intrin_h=no \
             ./configure --build=x86_64-pc-linux-gnu --host=x86_64-pc-linux-gnu \
-              --enable-static --disable-shared --disable-frontend --disable-decoder --with-pic; then
+              --disable-asm --enable-static --disable-shared --disable-frontend --disable-decoder --with-pic; then
             echo "ERROR: configure nativo fallo; diagnostico config.log:"
             tail -n 100 config.log || true
             exit 1
