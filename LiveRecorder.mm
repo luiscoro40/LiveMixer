@@ -20,9 +20,9 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
     std::atomic<bool> _workerStarted;
     std::atomic<uint32_t> _activeAppenders;
     double _sampleRate;
-    NSString *_pcmPath;
     NSString *_mp3Path;
-    FILE *_pcmFile;
+    FILE *_mp3File;
+    lame_t _lame;
 }
 
 - (instancetype)init {
@@ -33,6 +33,8 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
         _active.store(false);
         _workerStarted.store(false);
         _activeAppenders.store(0);
+        _mp3File = NULL;
+        _lame = NULL;
     }
     return self;
 }
@@ -50,6 +52,7 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
             userInfo:@{NSLocalizedDescriptionKey:@"La grabación ya está activa o el grabador no está disponible."}];
         return NO;
     }
+
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     NSString *folder = [docs stringByAppendingPathComponent:@"Grabaciones LiveMixer"];
     NSError *dirError = nil;
@@ -60,17 +63,41 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
     fmt.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
     fmt.dateFormat = @"yyyy-MM-dd_HHmmss";
     NSString *base = [@"LiveMixer_" stringByAppendingString:[fmt stringFromDate:[NSDate date]]];
-    _pcmPath = [folder stringByAppendingPathComponent:[base stringByAppendingString:@".pcm"]];
     _mp3Path = [folder stringByAppendingPathComponent:[base stringByAppendingString:@".mp3"]];
-    _pcmFile = fopen(_pcmPath.fileSystemRepresentation, "wb");
-    if (!_pcmFile) {
+
+    _lame = lame_init();
+    if (!_lame) {
         if (error) *error = [NSError errorWithDomain:@"LiveMixerRecorder" code:2
-            userInfo:@{NSLocalizedDescriptionKey:@"No se pudo crear el archivo temporal en Grabaciones LiveMixer."}];
+            userInfo:@{NSLocalizedDescriptionKey:@"No se pudo iniciar el codificador MP3."}];
         return NO;
     }
     _sampleRate = sampleRate;
+    lame_set_in_samplerate(_lame, (int)sampleRate);
+    lame_set_out_samplerate(_lame, (int)sampleRate);
+    lame_set_num_channels(_lame, 2);
+    lame_set_mode(_lame, JOINT_STEREO);
+    lame_set_brate(_lame, 256);
+    lame_set_quality(_lame, 2);
+    if (lame_init_params(_lame) < 0) {
+        lame_close(_lame);
+        _lame = NULL;
+        if (error) *error = [NSError errorWithDomain:@"LiveMixerRecorder" code:3
+            userInfo:@{NSLocalizedDescriptionKey:@"No se pudieron configurar los parámetros de MP3."}];
+        return NO;
+    }
+
+    _mp3File = fopen(_mp3Path.fileSystemRepresentation, "wb");
+    if (!_mp3File) {
+        lame_close(_lame);
+        _lame = NULL;
+        if (error) *error = [NSError errorWithDomain:@"LiveMixerRecorder" code:4
+            userInfo:@{NSLocalizedDescriptionKey:@"No se pudo crear el archivo MP3 en Grabaciones LiveMixer."}];
+        return NO;
+    }
+
     _writeFrame.store(0, std::memory_order_relaxed);
     _readFrame.store(0, std::memory_order_relaxed);
+    _activeAppenders.store(0, std::memory_order_relaxed);
     _workerStarted.store(true, std::memory_order_release);
     _active.store(true, std::memory_order_release);
     [NSThread detachNewThreadSelector:@selector(writerThread) toTarget:self withObject:nil];
@@ -104,10 +131,14 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
 - (void)writerThread {
     @autoreleasepool {
         short block[4096 * 2];
+        unsigned char mp3buf[16384];
+        BOOL success = YES;
+
         for (;;) {
             uint64_t r = _readFrame.load(std::memory_order_relaxed);
             uint64_t w = _writeFrame.load(std::memory_order_acquire);
             uint64_t available = w - r;
+
             if (available) {
                 UInt32 count = (UInt32)MIN((uint64_t)4096, available);
                 for (UInt32 i = 0; i < count; ++i) {
@@ -121,59 +152,53 @@ static const uint64_t kRingFrames = 262144; // casi 6 segundos a 44.1 kHz
                     block[i * 2] = (short)(left * 32767.0f);
                     block[i * 2 + 1] = (short)(right * 32767.0f);
                 }
-                if (_pcmFile) fwrite(block, sizeof(short) * 2, count, _pcmFile);
+
+                int bytes = lame_encode_buffer_interleaved(_lame, block, (int)count, mp3buf, (int)sizeof(mp3buf));
+                if (bytes < 0 || (bytes > 0 && fwrite(mp3buf, 1, (size_t)bytes, _mp3File) != (size_t)bytes)) {
+                    success = NO;
+                    _active.store(false, std::memory_order_release);
+                }
                 _readFrame.store(r + count, std::memory_order_release);
-            } else if (!_active.load(std::memory_order_acquire) && _activeAppenders.load(std::memory_order_acquire) == 0) {
+                if (!success) break;
+            } else if (!_active.load(std::memory_order_acquire) &&
+                       _activeAppenders.load(std::memory_order_acquire) == 0) {
                 break;
             } else {
                 usleep(5000);
             }
         }
-        if (_pcmFile) { fflush(_pcmFile); fclose(_pcmFile); _pcmFile = NULL; }
-        [self encodePCMToMP3];
-        _workerStarted.store(false, std::memory_order_release);
-    }
-}
 
-- (void)encodePCMToMP3 {
-    BOOL success = NO;
-    FILE *in = fopen(_pcmPath.fileSystemRepresentation, "rb");
-    FILE *out = fopen(_mp3Path.fileSystemRepresentation, "wb");
-    lame_t lame = lame_init();
-    if (in && out && lame) {
-        lame_set_in_samplerate(lame, (int)_sampleRate);
-        lame_set_out_samplerate(lame, (int)_sampleRate);
-        lame_set_num_channels(lame, 2);
-        lame_set_mode(lame, JOINT_STEREO);
-        lame_set_brate(lame, 256);
-        lame_set_quality(lame, 2);
-        if (lame_init_params(lame) >= 0) {
-            short sbuf[4096 * 2];
-            unsigned char mp3buf[16384];
-            size_t got;
-            success = YES;
-            while ((got = fread(sbuf, sizeof(short) * 2, 4096, in)) > 0) {
-                int bytes = lame_encode_buffer_interleaved(lame, sbuf, (int)got, mp3buf, (int)sizeof(mp3buf));
-                if (bytes < 0 || (bytes && fwrite(mp3buf, 1, (size_t)bytes, out) != (size_t)bytes)) { success = NO; break; }
-            }
-            if (success) {
-                int bytes = lame_encode_flush(lame, mp3buf, (int)sizeof(mp3buf));
-                if (bytes < 0 || (bytes && fwrite(mp3buf, 1, (size_t)bytes, out) != (size_t)bytes)) success = NO;
+        if (success && _lame && _mp3File) {
+            int bytes = lame_encode_flush(_lame, mp3buf, (int)sizeof(mp3buf));
+            if (bytes < 0 || (bytes > 0 && fwrite(mp3buf, 1, (size_t)bytes, _mp3File) != (size_t)bytes)) {
+                success = NO;
             }
         }
+
+        if (_mp3File) {
+            if (fflush(_mp3File) != 0) success = NO;
+            fclose(_mp3File);
+            _mp3File = NULL;
+        }
+        if (_lame) {
+            lame_close(_lame);
+            _lame = NULL;
+        }
+
+        if (success) {
+            NSDictionary *info = @{@"path":_mp3Path};
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSNotificationCenter defaultCenter] postNotificationName:LiveRecorderDidFinishNotification object:self userInfo:info];
+            });
+        } else {
+            [[NSFileManager defaultManager] removeItemAtPath:_mp3Path error:nil];
+            NSDictionary *info = @{@"error":@"Falló la escritura o finalización del archivo MP3."};
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSNotificationCenter defaultCenter] postNotificationName:LiveRecorderDidFinishNotification object:self userInfo:info];
+            });
+        }
+        _workerStarted.store(false, std::memory_order_release);
     }
-    if (lame) lame_close(lame);
-    if (in) fclose(in);
-    if (out) { fflush(out); fclose(out); }
-    if (success) {
-        [[NSFileManager defaultManager] removeItemAtPath:_pcmPath error:nil];
-    } else {
-        [[NSFileManager defaultManager] removeItemAtPath:_mp3Path error:nil];
-    }
-    NSDictionary *info = success ? @{@"path":_mp3Path} : @{@"error":@"No se pudo convertir la grabación a MP3."};
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:LiveRecorderDidFinishNotification object:self userInfo:info];
-    });
 }
 
 @end
