@@ -1,11 +1,167 @@
 #import "MixerViewController.h"
+#import <QuartzCore/QuartzCore.h>
+
+#pragma mark - Tema visual (colores, perillas y medidores)
+
+static UIColor *LMColor(CGFloat r, CGFloat g, CGFloat b) {
+    return [UIColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1.0];
+}
+
+// Paleta de los canales: la misma del icono de la app.
+static UIColor *LMAccent(NSInteger i) {
+    switch (i) {
+        case 0: return LMColor(51, 224, 255);
+        case 1: return LMColor(255, 84, 168);
+        case 2: return LMColor(255, 200, 61);
+        default: return LMColor(168, 140, 255);
+    }
+}
+
+// Pista redondeada (se estira, por eso tiene "capas" a los lados).
+static UIImage *LMTrackImage(UIColor *color, CGFloat h) {
+    CGFloat w = h * 2.0 + 2.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w, h), NO, 0.0);
+    [color setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, w, h) cornerRadius:h / 2.0] fill];
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [img resizableImageWithCapInsets:UIEdgeInsetsMake(0, h, 0, h) resizingMode:UIImageResizingModeStretch];
+}
+
+// Perilla circular blanca con sombra, para los sliders horizontales y los de EQ.
+static UIImage *LMKnobCircle(void) {
+    CGFloat d = 26.0, pad = 6.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(d + pad * 2, d + pad * 2), NO, 0.0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGContextSetShadowWithColor(c, CGSizeMake(0, 2), 4.0, [UIColor colorWithWhite:0.0 alpha:0.5].CGColor);
+    [[UIColor whiteColor] setFill];
+    CGContextFillEllipseInRect(c, CGRectMake(pad, pad, d, d));
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
+
+// Tapa de fader como la del icono: blanca con degradado y una línea del color del canal.
+// (El slider está girado 90°: el ancho de esta imagen es el alto en pantalla.)
+static UIImage *LMFaderThumb(UIColor *accent) {
+    CGFloat w = 30.0, h = 56.0, pad = 8.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(w + pad * 2, h + pad * 2), NO, 0.0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGRect r = CGRectMake(pad, pad, w, h);
+    CGContextSaveGState(c);
+    CGContextSetShadowWithColor(c, CGSizeMake(0, 3), 6.0, [UIColor colorWithWhite:0.0 alpha:0.55].CGColor);
+    [[UIColor whiteColor] setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:9.0] fill];
+    CGContextRestoreGState(c);
+
+    CGContextSaveGState(c);
+    [[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:9.0] addClip];
+    CGFloat comps[8] = {0.78, 0.81, 0.89, 1.0, 1.0, 1.0, 1.0, 1.0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, NULL, 2);
+    CGContextDrawLinearGradient(c, grad, CGPointMake(r.origin.x, r.origin.y),
+                                CGPointMake(r.origin.x + r.size.width, r.origin.y), 0);
+    CGGradientRelease(grad);
+    CGColorSpaceRelease(cs);
+    CGContextRestoreGState(c);
+
+    [accent setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(pad + w / 2.0 - 2.0, pad + 8.0, 4.0, h - 16.0) cornerRadius:2.0] fill];
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img;
+}
+
+static void LMStyleFader(UISlider *s, UIColor *accent) {
+    UIImage *thumb = LMFaderThumb(accent);
+    [s setThumbImage:thumb forState:UIControlStateNormal];
+    [s setThumbImage:thumb forState:UIControlStateHighlighted];
+    [s setMinimumTrackImage:LMTrackImage(accent, 8.0) forState:UIControlStateNormal];
+    [s setMaximumTrackImage:LMTrackImage([UIColor colorWithWhite:1.0 alpha:0.14], 8.0) forState:UIControlStateNormal];
+}
+
+static void LMStyleSlider(UISlider *s, UIColor *accent) {
+    UIImage *thumb = LMKnobCircle();
+    [s setThumbImage:thumb forState:UIControlStateNormal];
+    [s setThumbImage:thumb forState:UIControlStateHighlighted];
+    [s setMinimumTrackImage:LMTrackImage(accent, 6.0) forState:UIControlStateNormal];
+    [s setMaximumTrackImage:LMTrackImage([UIColor colorWithWhite:1.0 alpha:0.16], 6.0) forState:UIControlStateNormal];
+}
+
+static void LMShadow(CALayer *layer, CGFloat radius, CGFloat opacity, CGFloat offsetY) {
+    layer.shadowColor = [UIColor blackColor].CGColor;
+    layer.shadowOpacity = (float)opacity;
+    layer.shadowRadius = radius;
+    layer.shadowOffset = CGSizeMake(0, offsetY);
+}
+
+// Medidor de nivel de segmentos (verde, amarillo y rojo) con marca de pico que cae despacio.
+@interface LMLevelMeter : UIView
+@property (nonatomic, assign) float progress;
+@end
+
+@implementation LMLevelMeter {
+    int _lit;
+    int _peak;
+    CFTimeInterval _peakTime;
+}
+
+static const int kMeterSegments = 30;
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+        self.userInteractionEnabled = NO;
+    }
+    return self;
+}
+
+- (void)setProgress:(float)p {
+    if (p < 0.0f) p = 0.0f;
+    if (p > 1.0f) p = 1.0f;
+    _progress = p;
+    int lit = (int)lroundf(p * kMeterSegments);
+    CFTimeInterval now = CACurrentMediaTime();
+    int oldPeak = _peak;
+    if (lit >= _peak) {
+        _peak = lit;
+        _peakTime = now;
+    } else if (now - _peakTime > 0.9) {
+        _peak = MAX(lit, _peak - 1);          // la marca de pico cae de a poco
+        _peakTime = now - 0.78;
+    }
+    if (lit != _lit || _peak != oldPeak) {
+        _lit = lit;
+        [self setNeedsDisplay];
+    }
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGFloat gap = 2.0;
+    CGFloat segH = (self.bounds.size.height - gap * (kMeterSegments - 1)) / kMeterSegments;
+    UIColor *green = LMColor(46, 224, 110), *yellow = LMColor(255, 210, 64), *red = LMColor(255, 82, 82);
+    UIColor *off = [UIColor colorWithWhite:1.0 alpha:0.07];
+    for (int i = 0; i < kMeterSegments; i++) {
+        CGFloat y = self.bounds.size.height - (i + 1) * segH - i * gap;
+        CGRect r = CGRectMake(0, y, self.bounds.size.width, segH);
+        UIColor *c = (i < kMeterSegments * 0.70) ? green : ((i < kMeterSegments * 0.88) ? yellow : red);
+        BOOL on = (i < _lit) || (_peak > 0 && i == _peak - 1);
+        [(on ? c : off) setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:MIN(3.0, segH / 2.0)] fill];
+    }
+}
+
+@end
+
 
 @interface MixerViewController ()
 @property (nonatomic, strong) LiveAudioEngine *engine;
 @property (nonatomic, strong) NSTimer *meterTimer;
-@property (nonatomic, strong) NSMutableArray<UIProgressView *> *meters;
+@property (nonatomic, strong) NSMutableArray<LMLevelMeter *> *meters;
 @property (nonatomic, strong) NSMutableArray<UILabel *> *dbLabels;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIView *statusPill;
 @property (nonatomic, assign) NSInteger activeEffectChannel;
 @property (nonatomic, strong) UIView *modalOverlay;
 @property (nonatomic, assign) NSInteger statusTick;
@@ -47,12 +203,20 @@
 
 @implementation MixerViewController
 
-static UIColor *ColorOn(void)  { return [UIColor colorWithRed:0.14 green:0.65 blue:0.30 alpha:1.0]; }
-static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 blue:0.16 alpha:1.0]; }
+static UIColor *ColorOn(void)  { return [UIColor colorWithRed:0.12 green:0.70 blue:0.42 alpha:1.0]; }
+static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.78 green:0.22 blue:0.28 alpha:1.0]; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.12 alpha:1.0];
+    self.view.backgroundColor = [UIColor colorWithRed:0.05 green:0.06 blue:0.10 alpha:1.0];
+    // Fondo con degradado (más grande que la pantalla: sirve en cualquier orientación).
+    CAGradientLayer *bg = [CAGradientLayer layer];
+    bg.frame = CGRectMake(0, 0, 2048, 2048);
+    bg.colors = @[(id)LMColor(30, 26, 70).CGColor, (id)LMColor(9, 12, 28).CGColor, (id)LMColor(6, 8, 18).CGColor];
+    bg.locations = @[@0.0, @0.55, @1.0];
+    bg.startPoint = CGPointMake(0.0, 0.0);
+    bg.endPoint = CGPointMake(0.8, 1.0);
+    [self.view.layer insertSublayer:bg atIndex:0];
     self.engine = [[LiveAudioEngine alloc] init];
     [self.engine startEngine];
 
@@ -99,38 +263,51 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 
 - (void)buildTopBar {
     UIView *topBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1024, 46)];
-    topBar.backgroundColor = [UIColor colorWithRed:0.05 green:0.06 blue:0.07 alpha:1.0];
+    topBar.backgroundColor = [UIColor colorWithRed:0.03 green:0.04 blue:0.08 alpha:0.88];
     [self.view addSubview:topBar];
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 45, 1024, 1)];
+    line.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    [topBar addSubview:line];
 
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 8, 380, 30)];
-    self.statusLabel.font = [UIFont boldSystemFontOfSize:14];
+    // Estado de la conexión dentro de una "píldora" que cambia de color según el estado.
+    self.statusPill = [[UIView alloc] initWithFrame:CGRectMake(10, 8, 392, 30)];
+    self.statusPill.layer.cornerRadius = 15.0;
+    self.statusPill.layer.borderWidth = 1.0;
+    [topBar addSubview:self.statusPill];
+
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 0, 364, 30)];
+    self.statusLabel.font = [UIFont boldSystemFontOfSize:13];
     self.statusLabel.adjustsFontSizeToFitWidth = YES;
     self.statusLabel.minimumScaleFactor = 0.7;
-    self.statusLabel.textColor = [UIColor colorWithRed:0.2 green:0.9 blue:0.4 alpha:1.0];
-    self.statusLabel.text = @"Iniciando audio…";
-    [topBar addSubview:self.statusLabel];
+    [self.statusPill addSubview:self.statusLabel];
+    [self setStatusText:@"Iniciando audio…" color:LMColor(120, 190, 255)];
 
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(420, 8, 344, 30)];
-    title.font = [UIFont boldSystemFontOfSize:17];
-    title.textColor = [UIColor whiteColor];
     title.textAlignment = NSTextAlignmentCenter;
-    title.text = @"MEZCLADOR LIVE • 3 CANALES";
+    title.attributedText = [[NSAttributedString alloc] initWithString:@"MEZCLADOR LIVE  •  3 CANALES"
+        attributes:@{NSFontAttributeName: [UIFont boldSystemFontOfSize:15],
+                     NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.92],
+                     NSKernAttributeName: @1.8}];
     [topBar addSubview:title];
+}
+
+- (void)setStatusText:(NSString *)text color:(UIColor *)color {
+    self.statusLabel.text = text;
+    self.statusLabel.textColor = color;
+    self.statusPill.backgroundColor = [color colorWithAlphaComponent:0.14];
+    self.statusPill.layer.borderColor = [color colorWithAlphaComponent:0.45].CGColor;
 }
 
 // Muestra la ruta real de audio y reintenta arrancar el motor si no pudo iniciar.
 - (void)refreshStatus {
     BOOL ok = [self.engine startEngine];     // devuelve YES enseguida si ya estaba iniciado
     if (!ok) {
-        self.statusLabel.text = @"AUDIO NO INICIADO • revisa la conexión del iS202";
-        self.statusLabel.textColor = [UIColor colorWithRed:0.95 green:0.35 blue:0.30 alpha:1.0];
+        [self setStatusText:@"AUDIO NO INICIADO • revisa la conexión del iS202" color:LMColor(255, 100, 90)];
         return;
     }
     [self updateAuxLabels];
-    self.statusLabel.text = [self.engine routeDescription];
-    self.statusLabel.textColor = self.engine.isHardwareConnected
-        ? [UIColor colorWithRed:0.2 green:0.9 blue:0.4 alpha:1.0]
-        : [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:1.0];
+    [self setStatusText:[self.engine routeDescription]
+                  color:(self.engine.isHardwareConnected ? LMColor(60, 230, 130) : LMColor(255, 196, 70))];
 }
 
 // El canal 3 se rotula según lo que el hardware entrega de verdad. Siempre es MONO y se puede
@@ -160,12 +337,19 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         CGFloat x = 10.0 + i * (colW + spacing);
         UIView *col = [[UIView alloc] initWithFrame:CGRectMake(x, 56, colW, 702)];
         col.backgroundColor = isMaster
-            ? [UIColor colorWithRed:0.15 green:0.13 blue:0.13 alpha:1.0]
-            : [UIColor colorWithRed:0.13 green:0.14 blue:0.17 alpha:1.0];
-        col.layer.cornerRadius = 10.0;
+            ? [UIColor colorWithRed:0.14 green:0.12 blue:0.20 alpha:0.96]
+            : [UIColor colorWithRed:0.10 green:0.12 blue:0.18 alpha:0.96];
+        col.layer.cornerRadius = 18.0;
         col.layer.borderWidth = 1.0;
-        col.layer.borderColor = [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
+        col.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.08].CGColor;
+        LMShadow(col.layer, 14.0, 0.45, 6.0);
         [self.view addSubview:col];
+
+        // Franja de color del canal en la parte de arriba (mismos colores que el icono).
+        UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(colW / 2.0 - 30.0, 0, 60, 5)];
+        accentBar.backgroundColor = LMAccent(i);
+        accentBar.layer.cornerRadius = 2.5;
+        [col addSubview:accentBar];
 
         UILabel *lblTitle = [[UILabel alloc] initWithFrame:CGRectMake(8, 12, colW - 16, 24)];
         lblTitle.text = titles[i];
@@ -189,10 +373,9 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             UIButton *btnOn = [UIButton buttonWithType:UIButtonTypeCustom];
             btnOn.frame = CGRectMake(16, 66, colW - 32, 46);
             btnOn.tag = 100 + i;
-            btnOn.layer.cornerRadius = 8.0;
+            [self styleButton:btnOn];
             BOOL isOn = [self.engine isChannelEnabled:i];
-            btnOn.backgroundColor = isOn ? [UIColor colorWithRed:0.14 green:0.65 blue:0.30 alpha:1.0]
-                                         : [UIColor colorWithRed:0.65 green:0.16 blue:0.16 alpha:1.0];
+            btnOn.backgroundColor = isOn ? ColorOn() : ColorOff();
             [btnOn setTitle:(isOn ? @"ENCENDIDO" : @"APAGADO") forState:UIControlStateNormal];
             btnOn.titleLabel.font = [UIFont boldSystemFontOfSize:15];
             [btnOn addTarget:self action:@selector(toggleChannel:) forControlEvents:UIControlEventTouchUpInside];
@@ -202,14 +385,14 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             seg.frame = CGRectMake(16, 124, colW - 32, 38);
             seg.tag = 200 + i;
             seg.selectedSegmentIndex = [self.engine channelRoute:i];
-            seg.tintColor = [UIColor colorWithRed:0.25 green:0.65 blue:0.95 alpha:1.0];
+            seg.tintColor = LMAccent(i);
             [seg addTarget:self action:@selector(changeRoute:) forControlEvents:UIControlEventValueChanged];
             [col addSubview:seg];
         } else {
             UIButton *btnMasterEQ = [UIButton buttonWithType:UIButtonTypeCustom];
             btnMasterEQ.frame = CGRectMake(16, 66, colW - 32, 46);
-            btnMasterEQ.layer.cornerRadius = 8.0;
-            btnMasterEQ.backgroundColor = [UIColor colorWithRed:0.80 green:0.45 blue:0.12 alpha:1.0];
+            [self styleButton:btnMasterEQ];
+            btnMasterEQ.backgroundColor = [UIColor colorWithRed:0.86 green:0.48 blue:0.14 alpha:1.0];
             [btnMasterEQ setTitle:@"EQ MÁSTER" forState:UIControlStateNormal];
             btnMasterEQ.titleLabel.font = [UIFont boldSystemFontOfSize:15];
             [btnMasterEQ addTarget:self action:@selector(openMasterEQ) forControlEvents:UIControlEventTouchUpInside];
@@ -222,39 +405,32 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             lblDual.textAlignment = NSTextAlignmentCenter;
             lblDual.layer.borderWidth = 1.0;
             lblDual.layer.borderColor = [UIColor colorWithRed:0.95 green:0.75 blue:0.30 alpha:0.5].CGColor;
-            lblDual.layer.cornerRadius = 6.0;
+            lblDual.layer.cornerRadius = 10.0;
             [col addSubview:lblDual];
 
             // La grabación se controla desde el botón único del pie del máster.
             self.recordStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         }
 
-        UISlider *fader = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 380, 44)];
+        UISlider *fader = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 380, 60)];
         fader.minimumValue = -60.0f;
         fader.maximumValue = 6.0f;
         fader.value = isMaster ? [self.engine masterFaderDB] : [self.engine channelFaderDB:i];
         fader.tag = 300 + i;
         fader.transform = CGAffineTransformMakeRotation(-M_PI_2);
         fader.center = CGPointMake(colW * 0.42, 375);
-        fader.minimumTrackTintColor = isMaster
-            ? [UIColor colorWithRed:0.95 green:0.55 blue:0.15 alpha:1.0]
-            : [UIColor colorWithRed:0.20 green:0.75 blue:0.95 alpha:1.0];
+        LMStyleFader(fader, LMAccent(i));
         [fader addTarget:self action:@selector(faderChanged:) forControlEvents:UIControlEventValueChanged];
         [col addSubview:fader];
 
-        UIProgressView *meter = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-        meter.frame = CGRectMake(0, 0, 360, 14);
-        meter.transform = CGAffineTransformMakeRotation(-M_PI_2);
-        meter.center = CGPointMake(colW * 0.72, 375);
-        meter.progressTintColor = [UIColor colorWithRed:0.18 green:0.88 blue:0.42 alpha:1.0];
-        meter.trackTintColor = [UIColor colorWithWhite:0.2 alpha:1.0];
+        LMLevelMeter *meter = [[LMLevelMeter alloc] initWithFrame:CGRectMake(colW * 0.72 - 8.0, 375.0 - 180.0, 16.0, 360.0)];
         [col addSubview:meter];
         [self.meters addObject:meter];
 
         UILabel *lblDB = [[UILabel alloc] initWithFrame:CGRectMake(16, 580, colW - 32, 24)];
         float initDB = isMaster ? [self.engine masterFaderDB] : [self.engine channelFaderDB:i];
         lblDB.text = [NSString stringWithFormat:@"%.1f dB", initDB];
-        lblDB.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightBold];
+        lblDB.font = [UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightBold];
         lblDB.textColor = [UIColor whiteColor];
         lblDB.textAlignment = NSTextAlignmentCenter;
         [col addSubview:lblDB];
@@ -264,8 +440,8 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             UIButton *btnFX = [UIButton buttonWithType:UIButtonTypeCustom];
             btnFX.frame = CGRectMake(16, 616, colW - 32, 64);
             btnFX.tag = 400 + i;
-            btnFX.layer.cornerRadius = 8.0;
-            btnFX.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+            [self styleButton:btnFX];
+            btnFX.backgroundColor = [UIColor colorWithRed:0.20 green:0.30 blue:0.50 alpha:1.0];
             [btnFX setTitle:@"EFECTOS\n(EQ 10B • REVERB)" forState:UIControlStateNormal];
             btnFX.titleLabel.numberOfLines = 2;
             btnFX.titleLabel.textAlignment = NSTextAlignmentCenter;
@@ -275,8 +451,8 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         } else {
             self.recordButton = [UIButton buttonWithType:UIButtonTypeCustom];
             self.recordButton.frame = CGRectMake(16, 616, colW - 32, 64);
-            self.recordButton.layer.cornerRadius = 8.0;
-            self.recordButton.backgroundColor = [UIColor colorWithRed:0.22 green:0.32 blue:0.48 alpha:1.0];
+            [self styleButton:self.recordButton];
+            self.recordButton.backgroundColor = [UIColor colorWithRed:0.20 green:0.30 blue:0.50 alpha:1.0];
             [self.recordButton setTitle:@"GRABACIÓN" forState:UIControlStateNormal];
             self.recordButton.titleLabel.font = [UIFont boldSystemFontOfSize:14];
             self.recordButton.titleLabel.numberOfLines = 2;
@@ -426,11 +602,28 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
 
 #pragma mark - Panel de efectos por canal
 
+// Botones redondeados con sombra y un pequeño efecto de "hundirse" al tocarlos.
+- (void)styleButton:(UIButton *)b {
+    b.layer.cornerRadius = 12.0;
+    LMShadow(b.layer, 5.0, 0.35, 3.0);
+    [b addTarget:self action:@selector(lmPressDown:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [b addTarget:self action:@selector(lmPressUp:)
+forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+}
+
+- (void)lmPressDown:(UIButton *)b {
+    [UIView animateWithDuration:0.08 animations:^{ b.transform = CGAffineTransformMakeScale(0.96, 0.96); }];
+}
+
+- (void)lmPressUp:(UIButton *)b {
+    [UIView animateWithDuration:0.12 animations:^{ b.transform = CGAffineTransformIdentity; }];
+}
+
 - (UIButton *)makeButton:(NSString *)title frame:(CGRect)frame color:(UIColor *)color size:(CGFloat)size action:(SEL)action {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     b.frame = frame;
     b.backgroundColor = color;
-    b.layer.cornerRadius = 8.0;
+    [self styleButton:b];
     [b setTitle:title forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont boldSystemFontOfSize:size];
     b.titleLabel.adjustsFontSizeToFitWidth = YES;
@@ -457,10 +650,11 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     [self.view addSubview:self.modalOverlay];
 
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(32, 34, 960, 700)];
-    panel.backgroundColor = [UIColor colorWithRed:0.12 green:0.13 blue:0.16 alpha:1.0];
-    panel.layer.cornerRadius = 12.0;
+    panel.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.15 alpha:1.0];
+    panel.layer.cornerRadius = 20.0;
     panel.layer.borderWidth = 1.5;
-    panel.layer.borderColor = [UIColor colorWithWhite:0.35 alpha:1.0].CGColor;
+    panel.layer.borderColor = [LMAccent(ch) colorWithAlphaComponent:0.65].CGColor;    // el borde lleva el color del canal
+    LMShadow(panel.layer, 24.0, 0.6, 10.0);
     [self.modalOverlay addSubview:panel];
 
     UILabel *hdr = [self makeLabelAt:CGRectMake(20, 12, 500, 34)
@@ -487,6 +681,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     for (int b = 0; b < 10; b++) {
         CGFloat bx = 24 + b * 48;
         UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 200, 32)];
+        LMStyleSlider(s, LMAccent(ch));
         s.minimumValue = -12.0f;
         s.maximumValue = 12.0f;
         s.value = [self.engine channel:ch eqBandGainDB:b];
@@ -542,6 +737,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     self.lblMix = [self makeLabelAt:CGRectMake(530, 174, 400, 22) text:@"" size:14];
     [panel addSubview:self.lblMix];
     self.sliderMix = [[UISlider alloc] initWithFrame:CGRectMake(530, 198, 400, 34)];
+    LMStyleSlider(self.sliderMix, LMAccent(ch));
     self.sliderMix.minimumValue = 0.0f; self.sliderMix.maximumValue = 1.0f;
     [self.sliderMix addTarget:self action:@selector(reverbMixChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.sliderMix];
@@ -549,6 +745,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     self.lblPres = [self makeLabelAt:CGRectMake(530, 244, 400, 22) text:@"" size:14];
     [panel addSubview:self.lblPres];
     self.sliderPres = [[UISlider alloc] initWithFrame:CGRectMake(530, 268, 400, 34)];
+    LMStyleSlider(self.sliderPres, LMAccent(ch));
     self.sliderPres.minimumValue = -6.0f; self.sliderPres.maximumValue = 12.0f;
     [self.sliderPres addTarget:self action:@selector(reverbPresenceChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.sliderPres];
@@ -556,6 +753,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     self.lblDec = [self makeLabelAt:CGRectMake(530, 314, 400, 22) text:@"" size:14];
     [panel addSubview:self.lblDec];
     self.sliderDec = [[UISlider alloc] initWithFrame:CGRectMake(530, 338, 400, 34)];
+    LMStyleSlider(self.sliderDec, LMAccent(ch));
     self.sliderDec.minimumValue = 0.3f; self.sliderDec.maximumValue = 5.0f;
     [self.sliderDec addTarget:self action:@selector(reverbDecayChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.sliderDec];
@@ -735,7 +933,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
         CGFloat y = 422 + (slot / 2) * 134;
         UIView *card = [[UIView alloc] initWithFrame:CGRectMake(x, y, 444, 128)];
         card.backgroundColor = [UIColor colorWithRed:0.16 green:0.17 blue:0.21 alpha:1.0];
-        card.layer.cornerRadius = 8.0;
+        card.layer.cornerRadius = 14.0;
         card.layer.borderWidth = 1.0;
         card.layer.borderColor = [UIColor colorWithWhite:0.34 alpha:1.0].CGColor;
         [panel addSubview:card];
@@ -778,6 +976,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
             [labels addObject:label];
 
             UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(px, py + 13, 136, 22)];
+            LMStyleSlider(slider, LMAccent(self.activeEffectChannel));
             slider.tag = 3000 + slot * 10 + k;
             [slider addTarget:self action:@selector(fxSlotParamChanged:) forControlEvents:UIControlEventValueChanged];
             [card addSubview:slider];
@@ -790,7 +989,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     // Selector flotante: permite escoger cualquiera de los efectos disponibles.
     self.fxListView = [[UIView alloc] initWithFrame:CGRectMake(530, 422, 400, MIN(count * 42 + 8, 260))];
     self.fxListView.backgroundColor = [UIColor colorWithRed:0.10 green:0.11 blue:0.14 alpha:1.0];
-    self.fxListView.layer.cornerRadius = 8.0;
+    self.fxListView.layer.cornerRadius = 14.0;
     self.fxListView.layer.borderWidth = 1.5;
     self.fxListView.layer.borderColor = [UIColor colorWithRed:0.16 green:0.58 blue:0.32 alpha:1.0].CGColor;
     self.fxListView.hidden = YES;
@@ -1118,8 +1317,11 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     [self.view addSubview:self.modalOverlay];
 
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(180, 120, 664, 520)];
-    panel.backgroundColor = [UIColor colorWithRed:0.15 green:0.13 blue:0.13 alpha:1.0];
-    panel.layer.cornerRadius = 12.0;
+    panel.backgroundColor = [UIColor colorWithRed:0.12 green:0.10 blue:0.17 alpha:1.0];
+    panel.layer.cornerRadius = 20.0;
+    panel.layer.borderWidth = 1.5;
+    panel.layer.borderColor = [LMAccent(3) colorWithAlphaComponent:0.65].CGColor;
+    LMShadow(panel.layer, 24.0, 0.6, 10.0);
     [self.modalOverlay addSubview:panel];
 
     UILabel *hdr = [[UILabel alloc] initWithFrame:CGRectMake(20, 16, 624, 34)];
@@ -1133,6 +1335,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     for (int b = 0; b < 3; b++) {
         CGFloat cx = 130 + b * 200;
         UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 280, 40)];
+        LMStyleSlider(s, LMAccent(3));
         s.minimumValue = -12.0f; s.maximumValue = 12.0f;
         s.value = [self.engine masterEQBandGainDB:b];
         s.tag = 600 + b;
@@ -1152,7 +1355,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.65 green:0.16 bl
     UIButton *btnClose = [UIButton buttonWithType:UIButtonTypeCustom];
     btnClose.frame = CGRectMake(222, 445, 220, 50);
     btnClose.backgroundColor = [UIColor colorWithRed:0.75 green:0.22 blue:0.22 alpha:1.0];
-    btnClose.layer.cornerRadius = 8.0;
+    [self styleButton:btnClose];
     [btnClose setTitle:@"VOLVER AL MIXER" forState:UIControlStateNormal];
     btnClose.titleLabel.font = [UIFont boldSystemFontOfSize:15];
     [btnClose addTarget:self action:@selector(closeModal) forControlEvents:UIControlEventTouchUpInside];
