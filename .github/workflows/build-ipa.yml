@@ -185,11 +185,19 @@ jobs:
             tail -n 100 config.log || true
             exit 1
           fi
-          # LAME detecta el host Linux x86_64 durante configure y añade
-          # sus intrinsics SSE/MMX. Esos archivos no son válidos para ARMv7.
-          # Excluir el subdirectorio vector fuerza el códec C portable, que
-          # conserva la codificación MP3 sin depender de instrucciones Intel.
-          if ! grep -q '^SUBDIRS = i386 vector
+          # Evitar los archivos SIMD x86; compilar la implementación C portable.
+          if grep -q 'SUBDIRS = i386 vector' libmp3lame/Makefile; then
+            sed -i 's/SUBDIRS = i386 vector/SUBDIRS = i386/' libmp3lame/Makefile
+          else
+            echo 'ERROR: no se encontró la lista de subdirectorios esperada en LAME'
+            grep -n 'SUBDIRS' libmp3lame/Makefile || true
+            exit 1
+          fi
+          echo 'LAME ARMv7: implementación C portable seleccionada'
+          grep -n 'SUBDIRS' libmp3lame/Makefile
+
+          # La compilación real sí se hace para ARMv7/iOS 9.
+          make clean
           make -j2 CC="$CC" AR=llvm-ar RANLIB=llvm-ranlib \
             CFLAGS="-O2 -fPIC -arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK" \
             LDFLAGS="-arch armv7 -miphoneos-version-min=9.0 -isysroot $SDK"
