@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "LiveDSP.h"
+#include "LMHarmony.h"
 #import "LiveRecorder.h"
 
 using namespace LiveDSP;
@@ -56,6 +57,8 @@ static AudioStreamBasicDescription MakeFloatFormat(Float64 fs, UInt32 channels) 
     float *_auxBuf;                  // canal 3: auxiliar / RCA (propio, no comparte memoria)
     float *_chBuf;                   // salida temporal de cada canal
     LiveRecorder *_recorder;
+    LMHarmony _harm;
+    float *_harmBuf;
 }
 
 static OSStatus RenderCallback(void *inRefCon,
@@ -95,6 +98,10 @@ static OSStatus RenderCallback(void *inRefCon,
         _auxBuf   = (float *)calloc(kMaxFrames, sizeof(float));
         _chBuf    = (float *)calloc(kMaxFrames, sizeof(float));
 
+        _harmBuf = (float *)calloc(kMaxFrames, sizeof(float));
+        NSUserDefaults *hu = [NSUserDefaults standardUserDefaults];
+        if ([hu objectForKey:@"harm_level"]) _harm.level = [hu floatForKey:@"harm_level"];
+        _harm.safeMode = [hu boolForKey:@"harm_safe"];
         [self loadSavedState];
 
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -113,6 +120,7 @@ static OSStatus RenderCallback(void *inRefCon,
     for (int i = 0; i < kMaxInputChannels; ++i) free(_inBuf[i]);
     free(_auxBuf);
     free(_chBuf);
+    free(_harmBuf);
 }
 
 - (BOOL)isHardwareConnected {
@@ -262,6 +270,7 @@ static OSStatus RenderCallback(void *inRefCon,
     for (int s = 0; s < 2; ++s) for (int b = 0; b < 3; ++b) _masterEQ[s][b].reset();
     _masterEQDirty.store(true);
     _masterSmoothGain = 0.0f;
+    _harm.configure(_fs);
 
     if (AudioOutputUnitStart(_rioUnit) != noErr) {
         AudioUnitUninitialize(_rioUnit);
@@ -343,7 +352,8 @@ static OSStatus RenderCallback(void *inRefCon,
     if (out2) memset(out2, 0, bytes);
 
     const float smoothCoeff = 1.0f - std::exp(-1.0f / (0.005f * _fs));
-    const float *sources[kNumChannels] = { inL, inR, auxSrc };
+    _harm.process(inL, (nIn > 1) ? inR : NULL, _harmBuf, (int)frames, _fs);
+    const float *sources[kNumChannels] = { _harmBuf, inR, auxSrc };
 
     for (int c = 0; c < kNumChannels; ++c) {
         ChannelDSP &ch = _channels[c];
@@ -550,6 +560,21 @@ static OSStatus RenderCallback(void *inRefCon,
 - (float)channel:(NSInteger)ch effect:(NSInteger)fx parameter:(NSInteger)p {
     if (!FX_OK(ch, fx) || p < 0 || p >= kFXInfo[fx].numParams) return 0.0f;
     return _channels[ch].fxParam[fx][p].load();
+}
+
+- (BOOL)harmonyOn { return _harm.on.load(); }
+- (void)setHarmonyOn:(BOOL)v { _harm.on = v; }
+- (BOOL)harmonyThird { return _harm.third.load(); }
+- (void)setHarmonyThird:(BOOL)v { _harm.third = v; }
+- (BOOL)harmonySafe { return _harm.safeMode.load(); }
+- (void)setHarmonySafe:(BOOL)v { _harm.safeMode = v; [[NSUserDefaults standardUserDefaults] setBool:v forKey:@"harm_safe"]; }
+- (float)harmonyLevel { return _harm.level.load(); }
+- (void)setHarmonyLevel:(float)v { _harm.level = v; [[NSUserDefaults standardUserDefaults] setFloat:v forKey:@"harm_level"]; }
+- (NSString *)harmonyChordName {
+    int c = _harm.chord.load();
+    if (c < 0) return @"—";
+    NSArray *n = @[@"Do",@"Do#",@"Re",@"Mib",@"Mi",@"Fa",@"Fa#",@"Sol",@"Lab",@"La",@"Sib",@"Si"];
+    return [n[c % 12] stringByAppendingString:(c < 12 ? @"" : @"m")];
 }
 
 - (float)channelPeakLevel:(NSInteger)ch { return CH_OK(ch) ? _channels[ch].peak.load() : 0.0f; }

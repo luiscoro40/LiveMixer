@@ -282,13 +282,22 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.78 green:0.22 bl
     [self.statusPill addSubview:self.statusLabel];
     [self setStatusText:@"Iniciando audio…" color:LMColor(120, 190, 255)];
 
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(420, 8, 344, 30)];
-    title.textAlignment = NSTextAlignmentCenter;
-    title.attributedText = [[NSAttributedString alloc] initWithString:@"MEZCLADOR LIVE  •  3 CANALES"
-        attributes:@{NSFontAttributeName: [UIFont boldSystemFontOfSize:15],
-                     NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.92],
-                     NSKernAttributeName: @1.8}];
-    [topBar addSubview:title];
+    UIColor *off = LMColor(60, 66, 92);
+    NSArray *names = @[@"ARMONÍA", @"2ª VOZ", @"3ª VOZ", @"AUTO"];
+    CGFloat xs[4] = {412, 538, 620, 702}, ws[4] = {120, 76, 76, 90};
+    for (int i = 0; i < 4; i++) {
+        UIButton *hb = [self makeButton:names[i] frame:CGRectMake(xs[i], 4, ws[i], 38) color:off size:14 action:@selector(harmonyTapped:)];
+        hb.tag = 700 + i;
+        [topBar addSubview:hb];
+    }
+    UISlider *lv = [[UISlider alloc] initWithFrame:CGRectMake(800, 8, 150, 30)];
+    lv.value = self.engine.harmonyLevel;
+    [lv addTarget:self action:@selector(harmonyLevelChanged:) forControlEvents:UIControlEventValueChanged];
+    [topBar addSubview:lv];
+    UILabel *ch = [self makeLabelAt:CGRectMake(958, 8, 60, 30) text:@"—" size:16];
+    ch.tag = 710;
+    [topBar addSubview:ch];
+    [self paintHarmony];
 }
 
 - (void)setStatusText:(NSString *)text color:(UIColor *)color {
@@ -325,6 +334,24 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.78 green:0.22 bl
         self.auxSubtitleLabel.text = @"L+R DE LAS ENTRADAS 1 Y 2";
     }
 }
+
+- (void)paintHarmony {
+    BOOL on = self.engine.harmonyOn, safe = self.engine.harmonySafe;
+    [self.view viewWithTag:700].backgroundColor = on ? LMColor(30, 160, 90) : LMColor(60, 66, 92);
+    [self.view viewWithTag:701].backgroundColor = on ? LMColor(45, 110, 200) : LMColor(60, 66, 92);
+    [self.view viewWithTag:702].backgroundColor = self.engine.harmonyThird ? LMColor(130, 80, 200) : LMColor(60, 66, 92);
+    UIButton *mode = (UIButton *)[self.view viewWithTag:703];
+    [mode setTitle:(safe ? @"SEGURO" : @"AUTO") forState:UIControlStateNormal];
+}
+
+- (void)harmonyTapped:(UIButton *)b {
+    if (b.tag == 700) self.engine.harmonyOn = !self.engine.harmonyOn;
+    if (b.tag == 702) self.engine.harmonyThird = !self.engine.harmonyThird;
+    if (b.tag == 703) self.engine.harmonySafe = !self.engine.harmonySafe;
+    [self paintHarmony];
+}
+
+- (void)harmonyLevelChanged:(UISlider *)s { self.engine.harmonyLevel = s.value; }
 
 - (void)buildMixerColumns {
     NSArray *titles = @[@"MIC / LÍNEA 1", @"MIC / LÍNEA 2", @"SUMA 1 + 2 (MONO)", @"MÁSTER"];
@@ -497,6 +524,7 @@ static UIColor *ColorOff(void) { return [UIColor colorWithRed:0.78 green:0.22 bl
     }
     self.meters[3].progress = MIN(1.0f, [self.engine masterPeakLevel] * 1.4f);
     [self updateRecordButton];
+    ((UILabel *)[self.view viewWithTag:710]).text = self.engine.harmonySafe ? @"" : [self.engine harmonyChordName];
 
     // Cada ~1 s se actualiza el estado de la conexión de audio.
     if (++self.statusTick >= 20) {

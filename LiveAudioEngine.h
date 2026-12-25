@@ -89,6 +89,11 @@ typedef NS_ENUM(NSInteger, ReverbStyle) {
 - (void)setChannel:(NSInteger)ch effect:(NSInteger)fx parameter:(NSInteger)p value:(float)v;
 - (float)channel:(NSInteger)ch effect:(NSInteger)fx parameter:(NSInteger)p;
 
+// Armonizador (voz del canal 1; acordes de la pista del canal 2)
+@property (nonatomic) BOOL harmonyOn, harmonyThird, harmonySafe;
+@property (nonatomic) float harmonyLevel;
+- (NSString *)harmonyChordName;
+
 - (float)channelPeakLevel:(NSInteger)ch;
 
 // Controles Máster (Sin Reverb, Salida 1 + 2 simultánea)
